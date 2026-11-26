@@ -30,12 +30,12 @@ from .dataset import (
     load_cases,
     read_json,
 )
+from .diagnosis import DIAGNOSIS_CASE_IDS, load_all_answers, load_all_cases
 from .request_fingerprints import request_manifest
 from .scoring import (
     Answer,
     ReviewFile,
     Score,
-    load_answers,
     score_structured,
     score_summary,
 )
@@ -69,10 +69,15 @@ def prompt_fingerprint() -> str:
 
 def fingerprints(cases: list[EvalCase]) -> dict[str, Any]:
     # 부분 측정도 전체 답지에서 선택한다. 품질 판정 분모와 대역 재구성을 혼동하지 않는다.
-    answers = load_answers(load_cases())
+    answers = load_all_answers(load_all_cases())
+    # 주평가만 고르면 기존 답지 지문 그대로다. 진단 사례를 고르면 진단 답지 지문이 함께 묶인다.
+    answers_sha256 = digest(read_json(ROOT / "answers.json"))
+    if any(case.case_id in DIAGNOSIS_CASE_IDS for case in cases):
+        answers_sha256 = digest({"primary": answers_sha256,
+                                 "diagnosis": digest(read_json(ROOT / "diagnosis-answers.json"))})
     return {
         "inputs_sha256": input_fingerprint(cases),
-        "answers_sha256": digest(read_json(ROOT / "answers.json")),
+        "answers_sha256": answers_sha256,
         "rubric_sha256": digest(read_json(ROOT / "rubric.json")),
         "prompt_sha256": prompt_fingerprint(),
         "request_sha256": digest(request_manifest(cases, answers)),
@@ -92,7 +97,9 @@ def new_run(cases: list[EvalCase], repeats: int, settings: Any, run_id: str) -> 
     calls = len(cases) * repeats * agent.SECOPS_MODEL_CALLS
     return {
         "run_id": run_id, "created_at": datetime.now(UTC).isoformat(),
-        "scope": "MVP mock SSH scenarios; graph and dispatcher contract only",
+        "scope": ("MVP mock SSH scenarios; graph and dispatcher contract only"
+                  if not any(case.case_id in DIAGNOSIS_CASE_IDS for case in cases) else
+                  "MVP mock scenarios incl. synthetic no-action diagnosis; graph and dispatcher contract only"),
         "graph_variant": "EVIDENCE_FIRST",
         "git_head": git.stdout.strip(), **fingerprints(cases),
         "settings": {name: getattr(settings, name) for name in SETTING_NAMES},
@@ -343,6 +350,7 @@ def report(run: dict, cases: list[EvalCase], answers: dict[str, Answer],
             field: sum(record[field] for record in observed.values())
             for field in ("reported_prompt_tokens", "reported_completion_tokens", "reported_cached_prompt_tokens")
         },
+        "diagnosis_case_ids": [item for item in case_ids if item in DIAGNOSIS_CASE_IDS],
         "limits": ["생성·요약 검토 결과이며 실제 탐지·AWS 실행·저장 화면의 성공률이 아니다.",
                    "이름을 남긴 검토자의 의미 판정이다. 자동 판정자 정확도를 검증한 결과가 아니다.",
                    "토큰 수는 제공자가 반환한 사용량이다. 응답 없는 전송 실패의 과금은 확정할 수 없다."],

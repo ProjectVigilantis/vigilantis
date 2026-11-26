@@ -1,0 +1,71 @@
+{
+  "description": "Deterministic expectations for D01-D06: valid NO_PROPOSAL, no candidates, server-confirmed no_action_reason. No model-quality expectation.",
+  "cases": [
+    {
+      "case_id": "D01",
+      "allowed_statuses": [
+        "NO_PROPOSAL"
+      ],
+      "action_policy": "DIAGNOSIS",
+      "no_action_reason": "NO_ACTION_AVAILABLE",
+      "risk_basis": "서버 초기 판정 MEDIUM / RISK_GUARDDUTY_FINDING를 그대로 전달한다. 그래프는 등급을 다시 매기지 않는다.",
+      "action_basis": "서버가 접수 기록으로 빈 메뉴(NO_ACTION_AVAILABLE)를 확정했다. 후보 없는 3줄 진단이 유효한 결과이며 조치 불필요나 위협 해소를 뜻하지 않는다.",
+      "candidate": null
+    },
+    {
+      "case_id": "D02",
+      "allowed_statuses": [
+        "NO_PROPOSAL"
+      ],
+      "action_policy": "DIAGNOSIS",
+      "no_action_reason": "NO_ACTION_AVAILABLE",
+      "risk_basis": "서버 초기 판정 MEDIUM / RISK_GUARDDUTY_FINDING를 그대로 전달한다. 그래프는 등급을 다시 매기지 않는다.",
+      "action_basis": "서버가 접수 기록으로 빈 메뉴(NO_ACTION_AVAILABLE)를 확정했다. 후보 없는 3줄 진단이 유효한 결과이며 조치 불필요나 위협 해소를 뜻하지 않는다.",
+      "candidate": null
+    },
+    {
+      "case_id": "D03",
+      "allowed_statuses": [
+        "NO_PROPOSAL"
+      ],
+      "action_policy": "DIAGNOSIS",
+      "no_action_reason": "NO_ACTION_AVAILABLE",
+      "risk_basis": "서버 초기 판정 MEDIUM / RISK_GUARDDUTY_FINDING를 그대로 전달한다. 그래프는 등급을 다시 매기지 않는다.",
+      "action_basis": "서버가 접수 기록으로 빈 메뉴(NO_ACTION_AVAILABLE)를 확정했다. 후보 없는 3줄 진단이 유효한 결과이며 조치 불필요나 위협 해소를 뜻하지 않는다.",
+      "candidate": null
+    },
+    {
+      "case_id": "D04",
+      "allowed_statuses": [
+        "NO_PROPOSAL"
+      ],
+      "action_policy": "DIAGNOSIS",
+      "no_action_reason": "NO_ACTION_AVAILABLE",
+      "risk_basis": "서버 초기 판정 MEDIUM / RISK_OPEN_INGRESS_WORLD,RISK_SENSITIVE_PORT_EXPOSED를 그대로 전달한다. 그래프는 등급을 다시 매기지 않는다.",
+      "action_basis": "서버가 접수 기록으로 빈 메뉴(NO_ACTION_AVAILABLE)를 확정했다. 후보 없는 3줄 진단이 유효한 결과이며 조치 불필요나 위협 해소를 뜻하지 않는다.",
+      "candidate": null
+    },
+    {
+      "case_id": "D05",
+      "allowed_statuses": [
+        "NO_PROPOSAL"
+      ],
+      "action_policy": "DIAGNOSIS",
+      "no_action_reason": "SOURCE_ADDRESS_UNSUPPORTED",
+      "risk_basis": "서버 초기 판정 HIGH / RISK_SSH_BRUTEFORCE를 그대로 전달한다. 그래프는 등급을 다시 매기지 않는다.",
+      "action_basis": "서버가 접수 기록으로 빈 메뉴(SOURCE_ADDRESS_UNSUPPORTED)를 확정했다. 후보 없는 3줄 진단이 유효한 결과이며 조치 불필요나 위협 해소를 뜻하지 않는다.",
+      "candidate": null
+    },
+    {
+      "case_id": "D06",
+      "allowed_statuses": [
+        "NO_PROPOSAL"
+      ],
+      "action_policy": "DIAGNOSIS",
+      "no_action_reason": "NACL_TARGET_UNAVAILABLE",
+      "risk_basis": "서버 초기 판정 HIGH / RISK_SSH_BRUTEFORCE를 그대로 전달한다. 그래프는 등급을 다시 매기지 않는다.",
+      "action_basis": "서버가 접수 기록으로 빈 메뉴(NACL_TARGET_UNAVAILABLE)를 확정했다. 후보 없는 3줄 진단이 유효한 결과이며 조치 불필요나 위협 해소를 뜻하지 않는다.",
+      "candidate": null
+    }
+  ]
+}

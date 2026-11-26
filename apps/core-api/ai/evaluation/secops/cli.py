@@ -18,6 +18,7 @@ from ai.openai_client import build_openai_model_client
 
 from .dataset import check_sources, load_cases, read_json
 from .derived_sources import check_derived_sources
+from .diagnosis import PRESETS, load_all_answers, load_diagnosis_cases
 from .runner import (
     SETTING_NAMES,
     fingerprints,
@@ -26,13 +27,16 @@ from .runner import (
     review_template,
     run_one,
 )
-from .scoring import ReviewFile, load_answers
+from .scoring import ReviewFile
 
 
 def _settings(args: argparse.Namespace, *, paid: bool = False) -> Settings:
     # 워크트리 인계 시 기본 체크아웃의 .env는 인증에만 사용한다.
     # 기준선은 커밋된 서비스 기본값을 쓰며 모델·추론 수준 변경은 별도 실험으로 기록한다.
     values = {name: Settings.model_fields[name].default for name in SETTING_NAMES}
+    if getattr(args, "preset", None) == "diagnosis":
+        # 합의한 진단 실행은 호출당 물리 시도 1회(재시도 없음)다. 70호출 = 최대 70시도.
+        values["OPENAI_MAX_ATTEMPTS"] = 1
     if args.model:
         values["OPENAI_MODEL"] = args.model
     if args.reasoning_effort:
@@ -85,7 +89,10 @@ def main(argv: list[str] | None = None) -> int:
     mode.add_argument("--review-template", type=Path, metavar="RUN_JSON")
     parser.add_argument("--output", type=Path, help="새 파일만 허용; 기존 결과를 덮어쓰지 않음")
     parser.add_argument("--review", type=Path, help="요약 의미 검토 파일; --report에서만 사용")
-    parser.add_argument("--cases", nargs="+", help="주평가 C01~C10 중 선택; 기본 전체")
+    parser.add_argument("--cases", nargs="+", help="C01~C10, D01~D06 중 선택; 기본은 주평가 C01~C10 10건")
+    parser.add_argument("--preset", choices=sorted(PRESETS),
+                        help="이름 붙은 선택: primary=C01~C10(10건), diagnosis=D01~D06+C10(7건, 7×10=70호출), "
+                             "union=16건; --cases와 함께 쓰지 않음")
     parser.add_argument("--repeats", type=int, default=1)
     parser.add_argument("--model", help="생략 시 서비스 코드 기본 모델")
     parser.add_argument("--reasoning-effort", choices=["low", "medium", "high", "unset"])
@@ -100,23 +107,28 @@ def main(argv: list[str] | None = None) -> int:
     if (args.run or args.review_template is not None) and args.output is None:
         parser.error("--run/--review-template requires a new --output path")
 
-    cases = load_cases()
+    if args.preset is not None and args.cases is not None:
+        parser.error("--preset and --cases are mutually exclusive")
+    primary = load_cases()
     # 원본 변경은 계측 준비 단계에서 알린다. CI의 입력 로딩에는 연결하지 않는다.
-    check_sources(cases)
-    check_derived_sources(cases)
-    answers = load_answers(cases)
-    selected = args.cases
+    # 진단 사례(D01~D06)는 외부 원천 파일이 없는 합성 입력이라 적재 때 조립 대조로 확인한다.
+    check_sources(primary)
+    check_derived_sources(primary)
+    cases = [*primary, *load_diagnosis_cases()]
+    answers = load_all_answers(cases)
+    selected = args.cases if args.preset is None else PRESETS[args.preset]
+    if selected is None:
+        selected = PRESETS["primary"]
     saved = None
     if args.report is not None or args.review_template is not None:
         saved = read_json(args.report or args.review_template)
-        if selected is not None and selected != saved["case_ids"]:
-            parser.error("--cases must match the recorded run")
+        if (args.cases is not None or args.preset is not None) and selected != saved["case_ids"]:
+            parser.error("--cases/--preset must match the recorded run")
         selected = saved["case_ids"]
-    if selected is not None:
-        if len(selected) != len(set(selected)) or not selected or set(selected) - set(answers):
-            parser.error("Select unique primary case IDs from C01~C10; N01/N02 require no model call")
-        by_id = {case.case_id: case for case in cases}
-        cases = [by_id[case_id] for case_id in selected]
+    if len(selected) != len(set(selected)) or not selected or set(selected) - set(answers):
+        parser.error("Select unique case IDs from C01~C10 or D01~D06; N01/N02 require no model call")
+    by_id = {case.case_id: case for case in cases}
+    cases = [by_id[case_id] for case_id in selected]
 
     if args.review_template is not None:
         # 검토 양식을 만들기 전에 측정 결과와 입력·답지의 연결을 확인한다.
@@ -135,7 +147,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.estimate:
         calls = len(cases) * args.repeats * SECOPS_MODEL_CALLS
         print(_dump({
-            "graph_variant": "EVIDENCE_FIRST",
+            "graph_variant": "EVIDENCE_FIRST", "preset": args.preset,
             "case_ids": [case.case_id for case in cases], "repeats": args.repeats,
             "graph_runs": len(cases) * args.repeats, "model_calls_upper_bound": calls,
             "http_attempts_upper_bound": calls * settings.OPENAI_MAX_ATTEMPTS,
