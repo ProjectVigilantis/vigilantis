@@ -106,6 +106,8 @@ def smoke(monkeypatch):
     monkeypatch.setattr(module, "get_session_factory", lambda: lambda: nullcontext(object()))
     monkeypatch.setattr(incidents_repo, "get_incident",
                         lambda db, incident_id: SimpleNamespace(tenant_id="tenant-1"))
+    monkeypatch.setattr(agent_dispatcher.tenants_repo, "get_tenant_status",
+                        lambda db, tenant_id: stubs.tenant_status)
     monkeypatch.setattr(incidents_repo, "list_open_nacl_rule_numbers", stubs.open_numbers)
     monkeypatch.setattr(agent_dispatcher, "resolve_nacl_add_deny_rule_number", stubs.current_number)
 
@@ -168,3 +170,14 @@ def test_actionable_input_keeps_its_rule_lookups_and_check_output(smoke, capsys)
     assert [(args, kwargs["excluded_rule_numbers"]) for args, kwargs in smoke.current_number.calls] == [
         ((NACL,), {101}),
     ]
+
+
+@pytest.mark.parametrize("make_input", [_actionable, _diagnosis], ids=["actionable", "diagnosis"])
+def test_suspended_tenant_is_refused_before_any_lookup_or_model_call(smoke, make_input):
+    smoke.tenant_status = TenantStatus.SUSPENDED
+
+    with pytest.raises(SystemExit) as refused:
+        smoke.run(make_input())
+
+    assert refused.value.code == 2
+    assert (smoke.open_numbers.calls, smoke.current_number.calls) == ([], [])

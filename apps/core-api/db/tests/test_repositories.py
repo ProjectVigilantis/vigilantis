@@ -28,6 +28,7 @@ from schemas.api.assets import AssetType, RelationType
 from schemas.api.incidents import (
     IncidentCategory,
     IncidentStatus,
+    ResolutionJudgement,
     ResponseMode,
     RiskLevel,
 )
@@ -590,6 +591,37 @@ def test_reset_agent_invocation_recovers_claim(db):
         db, started_before=NOW + timedelta(seconds=1)
     )
     assert stale == [(incident.incident_id, 1)]
+
+
+def test_release_agent_invocation_returns_only_its_own_claim_without_counting(db):
+    incident = _secops_incident(db)
+    incidents_repo.claim_agent_invocation(db, incident.incident_id, started_at=NOW)
+    # 다른 회차의 선점은 놓지 않는다
+    assert not incidents_repo.release_agent_invocation(
+        db, incident.incident_id, started_at=NOW + timedelta(seconds=1),
+    )
+    assert incidents_repo.release_agent_invocation(db, incident.incident_id, started_at=NOW)
+    db.expire_all()
+    row = incidents_repo.get_incident(db, incident.incident_id)
+    # 모델을 부르기 전에 놓은 선점은 회수가 아니다 — 재분석 상한에 세지 않는다
+    assert (row.agent_invocation_status, row.agent_invocation_started_at, row.agent_reclaim_count) == (
+        AgentInvocationStatus.PENDING, None, 0,
+    )
+
+
+def test_claim_agent_invocation_refuses_a_resolved_incident_left_pending(db):
+    """정지 고객의 정리 종료는 시작 못 한 분석을 대기로 남긴다 — 종료 앞에 읽힌 스캔 목록으로도 선점하지 않는다."""
+    incident = _secops_incident(db)
+    assert incidents_repo.resolve_incident(
+        db, incident.incident_id, expected=incident.status,
+        resolution=ResolutionJudgement.NO_FURTHER_ACTION,
+    )
+    assert not incidents_repo.claim_agent_invocation(db, incident.incident_id, started_at=NOW)
+    db.expire_all()
+    row = incidents_repo.get_incident(db, incident.incident_id)
+    assert (row.status, row.agent_invocation_status, row.agent_invocation_started_at) == (
+        IncidentStatus.RESOLVED, AgentInvocationStatus.PENDING, None,
+    )
 
 
 def test_set_agent_wait_once_and_deadline_constraint(db):

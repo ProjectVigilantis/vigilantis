@@ -2,6 +2,7 @@
 
 조치 메뉴가 있는 입력은 후보 번호를 정하기 위한 현재 NACL 조회를 수행한다. 서버가 빈 메뉴를
 확정한 진단 전용 입력(자산 사본이 없을 수 있다)은 운영 분석과 같이 NACL 조회 없이 진단 호출 1회다.
+정지된 테넌트의 Incident는 운영 분석처럼 새로 분석하지 않는다(ADR-0012 §3).
 
 실행 전에 모델 1열·그래프 1회(모델 호출 1회, SDK 재시도 별도)의 비용과
 예상 시간을 확인하고 승인을 받는다. 입력 ID는 --incident-id로 명시한다.
@@ -20,6 +21,7 @@ from agent_dispatcher import (  # noqa: E402
     build_graph_input,
     list_open_secops_rule_numbers,
     resolve_secops_rule_numbers,
+    tenant_suspended,
     verify_graph_output,
 )
 from ai.agent import run_secops_graph  # noqa: E402
@@ -38,6 +40,8 @@ def main():
         graph_input = build_graph_input(db, args.incident_id)
         if not isinstance(graph_input, SecOpsGraphInput):
             parser.error("SECOPS Incident가 필요합니다")
+        if tenant_suspended(db, incidents_repo.get_incident(db, args.incident_id).tenant_id):
+            parser.error("정지된 테넌트의 Incident는 새로 분석하지 않습니다")
         open_rule_numbers = list_open_secops_rule_numbers(db, graph_input)
     if args.check_input:
         print(json.dumps({"input_valid": True, "model_calls": 0,

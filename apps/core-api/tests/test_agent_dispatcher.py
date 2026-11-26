@@ -40,12 +40,14 @@ from ai.model_client import AIModelRejectedError, FailureKind, FakeAIModelClient
 from db.repositories import assets as assets_repo  # noqa: E402
 from db.repositories import guardrails as guardrails_repo  # noqa: E402
 from db.repositories import incidents as incidents_repo  # noqa: E402
+from db.repositories import tenants as tenants_repo  # noqa: E402
 from logging_config import JsonLineFormatter  # noqa: E402
 from schemas.agents import AgentGraphOutput, RunbookCandidateDraft  # noqa: E402
 from schemas.api.analysis import AnalysisFailureReason  # noqa: E402
 from schemas.api.assets import AssetType  # noqa: E402
 from schemas.assets import MetricSummary as MetricSummaryContract  # noqa: E402
 from schemas.api.incidents import IncidentStatus, RiskLevel  # noqa: E402
+from schemas.api.tenants import TenantVerificationResult  # noqa: E402
 from schemas.api.ws import WsEventType  # noqa: E402
 from schemas.candidates import CandidateStatus  # noqa: E402
 from schemas.evidence import EvidenceType  # noqa: E402
@@ -1374,6 +1376,137 @@ def test_refused_diagnosis_keeps_the_refusal_and_the_server_reason(db, client_pg
 # ------------------------------------------------------------------------------
 # 테넌트 정지 — 새 AI 분석을 시작하지 않는다 (ADR-0012 §3 ①)
 # ------------------------------------------------------------------------------
+
+
+def _owned_by(db, incident_id: str, tenant_id: str) -> None:
+    from db import models
+
+    db.get(models.Incident, incident_id).tenant_id = tenant_id
+    db.commit()
+
+
+def _left_pending(db, incident_id: str) -> None:
+    """정지가 막은 건은 대기 그대로다 — 분석 기록·회수 횟수·분석 활동 로그가 생기지 않는다."""
+    from db import models
+    from sqlalchemy import select
+
+    row = incidents_repo.get_incident(db, incident_id)
+    db.refresh(row)
+    assert (row.agent_invocation_status, row.agent_invocation_started_at, row.agent_reclaim_count) == (
+        AgentInvocationStatus.PENDING, None, 0,
+    )
+    assert db.scalars(select(models.PlatformEvent).where(
+        models.PlatformEvent.target_id == incident_id,
+        models.PlatformEvent.action == "INCIDENT_ANALYZE",
+    )).all() == []
+
+
+def _no_customer_lookup(*args, **kwargs):
+    pytest.fail("정지 테넌트의 분석은 NACL 조회도 열지 않는다")
+
+
+@pytest.mark.parametrize("source_ip", [None, "2001:db8::10"], ids=["actionable", "diagnosis"])
+def test_suspended_tenant_starts_no_new_analysis(db, make_tenant, monkeypatch, source_ip):
+    """정지 테넌트의 대기 분석은 스캔하지 않는다 — 모델·NACL 조회 0회이고 대기 그대로 남는다."""
+    incident_id = _pending_secops(db, medium=True, source_ip=source_ip)
+    tenant_id = make_tenant()
+    _owned_by(db, incident_id, tenant_id)
+    assert tenants_repo.suspend_tenant(db, tenant_id, reason="해지", now=datetime.now(UTC))
+    db.commit()
+    monkeypatch.setattr(agent_dispatcher, "resolve_nacl_add_deny_rule_number", _no_customer_lookup)
+    monkeypatch.setattr(incidents_repo, "list_open_nacl_rule_numbers", _no_customer_lookup)
+    client = _client()
+
+    report = _cycle(db, client)
+
+    assert (report.scanned, report.claimed, report.errored) == (0, 0, 0)
+    assert client.sent == []
+    _left_pending(db, incident_id)
+
+
+def test_suspension_after_the_claim_releases_it_before_any_model_call(
+    db, client_pg, make_tenant, monkeypatch,
+):
+    """선점 뒤 모델 호출 전에 걸린 정지도 막는다 — 선점을 회수 횟수 없이 놓고, 재개하면 그때 분석한다."""
+    incident_id = _pending_secops(db, medium=True, source_ip="2001:db8::10")
+    tenant_id = make_tenant()
+    _owned_by(db, incident_id, tenant_id)
+    claim = incidents_repo.claim_agent_invocation
+
+    def claim_then_suspend(session, claimed_id, *, started_at):
+        claimed = claim(session, claimed_id, started_at=started_at)
+        # 선점 직후의 commit이 정지도 함께 commit한다 — 스캔이 목록을 읽은 뒤에 걸린 정지다
+        assert tenants_repo.suspend_tenant(session, tenant_id, reason="해지", now=datetime.now(UTC))
+        return claimed
+
+    monkeypatch.setattr(incidents_repo, "claim_agent_invocation", claim_then_suspend)
+    client = _client()
+
+    report = _cycle(db, client)
+
+    assert (report.claimed, report.suspended, report.errored) == (1, 1, 0)
+    assert client.sent == []
+    _left_pending(db, incident_id)
+
+    monkeypatch.setattr(incidents_repo, "claim_agent_invocation", claim)
+    assert tenants_repo.resume_tenant(
+        db, tenant_id, result=TenantVerificationResult.OK, reason_code=None, now=datetime.now(UTC),
+    )
+    db.commit()
+    _diagnosed(db, client_pg, incident_id, _diagnosis_client(),
+               no_action_reason="SOURCE_ADDRESS_UNSUPPORTED")
+
+
+@pytest.mark.parametrize("closed", [True, False], ids=["closed-by-platform", "left-open"])
+def test_a_listing_read_before_the_cleanup_never_claims_the_closed_incident(
+    db, client_pg, make_tenant, monkeypatch, audit_actor, closed,
+):
+    """스캔이 목록을 읽은 뒤 정지 → 플랫폼 정리 종료 → 재개. 닫힌 건은 그 목록으로도 선점되지 않고(모델 0회),
+    닫지 않은 대기 건은 재개 뒤 그대로 분석된다."""
+    import uuid
+
+    from schemas.api.incidents import IncidentCategory, ResolutionJudgement
+    from schemas.runbooks import TriggerSource
+    from tests.test_auto_isolation_workflow import _fail_result
+
+    incident_id = _pending_secops(db)  # High 선차단
+    tenant_id = make_tenant()
+    _owned_by(db, incident_id, tenant_id)
+    rejected = workflows.reserve_auto_isolation(
+        db, incident_id, trigger_source=TriggerSource.PRE_MITIGATION_0_5S, now=datetime.now(UTC),
+        execution_id=str(uuid.uuid4()), validated_command=None, guardrail_result=_fail_result(),
+    )
+    assert rejected.execution_id is not None
+    db.commit()
+    listed = incidents_repo.list_pending_agent_analysis(db)
+    assert (incident_id, IncidentCategory.SECOPS) in listed
+    assert tenants_repo.suspend_tenant(db, tenant_id, reason="해지", now=datetime.now(UTC))
+    db.commit()
+    if closed:
+        assert workflows.resolve_incident(
+            db, incident_id, ResolutionJudgement.NO_FURTHER_ACTION, audit_actor=audit_actor,
+        ) is True
+    assert tenants_repo.resume_tenant(
+        db, tenant_id, result=TenantVerificationResult.OK, reason_code=None, now=datetime.now(UTC),
+    )
+    db.commit()
+    monkeypatch.setattr(incidents_repo, "list_pending_agent_analysis", lambda session: listed)
+    monkeypatch.setattr(agent_dispatcher, "resolve_nacl_add_deny_rule_number",
+                        lambda *args, **kwargs: (1, None))
+    client = _secops_client(db, incident_id, candidates=False)
+
+    report = _cycle(db, client)
+
+    if closed:
+        assert (report.claimed, report.skipped, report.errored) == (0, 1, 0)
+        assert client.sent == []
+        _left_pending(db, incident_id)
+        assert incidents_repo.get_incident(db, incident_id).status is IncidentStatus.RESOLVED
+    else:
+        assert (report.claimed, report.no_proposal, report.errored) == (1, 1, 0)
+        assert len(client.sent) == 1
+        data = client_pg.get(f"/api/v1/incidents/{incident_id}").json()
+        assert data["analysis_result"]["status"] == "NO_PROPOSAL"
 
 
 def test_rule_number_resolution_failure_reads_as_server_parameter_unavailable(

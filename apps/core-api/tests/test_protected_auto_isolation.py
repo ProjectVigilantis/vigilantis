@@ -16,6 +16,7 @@ from db.repositories import tenant_settings as settings_repo
 from db.repositories import tenants as tenants_repo
 from schemas.api.actions import ExecuteActionRequest, ExecutionStatus
 from schemas.api.assets import AssetType, RelationType
+from schemas.api.tenants import TenantVerificationResult
 from schemas.guardrails import PrecheckReasonCode
 from schemas.runbooks import RunbookId, TriggerSource
 from security import soar
@@ -381,22 +382,36 @@ def test_protected_guardduty_gets_approval_only_without_claiming_an_automatic_sk
 
     monkeypatch.setattr(workflows.executor, "precheck", precheck)
     client = _diagnosis_client()
+    if suspended_before_analysis:
+        # 정지 테넌트에는 새 분석을 시작하지 않는다(ADR-0012 §3 ①) — 모델 호출도, 분석 뒤에 오는
+        # 서버 격리 후보(승인 권한)도 없다. 분석은 대기 그대로 남는다
+        report = _cycle(db, client)
+        assert (report.scanned, report.claimed, report.errored) == (0, 0, 0)
+        assert client.sent == []
+        response = client_pg.get(f"/api/v1/incidents/{incident.incident_id}")
+        assert response.status_code == 200
+        detail = response.json()
+        assert (detail["status"], detail["analysis_result"]["status"]) == ("ANALYZING", "PENDING")
+        assert detail["recommendations"] == []
+        assert checked == []
+        assert _executions(db, incident.incident_id) == []
+        assert events_repo.list_by_incident(db, incident.incident_id) == []
+        # 재개하면 대기하던 분석이 그때 돌고, 정지 없던 건과 같은 승인 전용 경로를 밟는다(아래 단언)
+        assert tenants_repo.resume_tenant(
+            db, tenant_id, result=TenantVerificationResult.OK, reason_code=None, now=datetime.now(UTC),
+        )
+        db.commit()
     assert _cycle(db, client).errored == 0
+    # GuardDuty는 AI 조치 메뉴가 없다 — 진단 호출 1회뿐이고 격리 후보는 서버 공급 그대로다
     assert len(client.sent) == 1
     response = client_pg.get(f"/api/v1/incidents/{incident.incident_id}")
     assert response.status_code == 200
     detail = response.json()
-    if suspended_before_analysis:
-        assert detail["status"] == "AWAITING_CLOSURE"
-        assert detail["recommendations"] == []
-        assert detail["analysis_result"]["status"] == "NO_PROPOSAL"
-        assert checked == []
-        assert _executions(db, incident.incident_id) == []
-        assert events_repo.list_by_incident(db, incident.incident_id) == []
-        return
+    assert (detail["analysis_result"]["status"], detail["analysis_result"]["no_action_reason"]) == (
+        "NO_PROPOSAL", "NO_ACTION_AVAILABLE",
+    )
     assert detail["status"] == "AWAITING_APPROVAL"
     assert [item["runbook_id"] for item in detail["recommendations"]] == ["RUNBOOK_EC2_ISOLATE"]
-    assert detail["analysis_result"]["status"] == "NO_PROPOSAL"
     if severity == 5.0:
         assert detail["auto_isolation_block"] == "THREAT_TYPE_NOT_ELIGIBLE"
         assert db.get(models.Incident, incident.incident_id).response_deadline_at is None

@@ -39,7 +39,7 @@ from schemas.api.actions import ExecutionStatus
 from schemas.api.audit import AuditActorKind, AuditEventAction
 from schemas.api.auth import PlatformRole, UserRole
 from schemas.api.incidents import IncidentStatus
-from schemas.api.tenants import TenantUpdateRequest
+from schemas.api.tenants import TenantUpdateRequest, TenantVerificationResult
 from schemas.api.ws import WsEventType
 from schemas.backups import BackupType
 from schemas.evidence import EvidenceType
@@ -588,6 +588,129 @@ def test_resolve_on_a_suspended_tenant_is_409_for_its_users_but_allowed_for_plat
     assert resolved.status_code == 200, resolved.json()
     assert resolved.json()["status"] == "RESOLVED"
     assert [event.event_type for event in published] == [WsEventType.INCIDENT_UPDATED]
+
+
+# ----- 정지로 시작하지 못한 분석 — 선차단이 끝난 건의 플랫폼 정리 ------------------------------------
+#
+# High 선차단은 끝났는데(SUCCESS → AWAITING_CLOSURE · 실패 → FAILED) 분석은 정지로 시작하지 못했다(PENDING).
+# 분석 끝을 기다리는 종료 게이트(#447)가 정지 동안 열리지 않으므로 플랫폼 운영자의 정리만 받는다.
+
+def _held_after_pre_mitigation(db, tenant_id: str, outcome: ExecutionStatus, *, suspend: bool = True) -> str:
+    incident_id, intake, instance = _intake(db, _account_of(db, tenant_id))
+    reserved = _isolate(db, incident_id, intake, instance)
+    assert reserved.execution_id is not None
+    assert workflows.close_execution(
+        db, reserved.execution_id, next_status=outcome,
+        error_summary=None if outcome is ExecutionStatus.SUCCESS else "격리 실행 실패",
+    ) is not None
+    db.expire_all()
+    row = incidents_repo.get_incident(db, incident_id)
+    assert (row.status, row.agent_invocation_status) == (
+        IncidentStatus.AWAITING_CLOSURE if outcome is ExecutionStatus.SUCCESS else IncidentStatus.FAILED,
+        AgentInvocationStatus.PENDING,
+    )
+    if suspend:
+        _suspend(db, tenant_id)
+    return incident_id
+
+
+def _resolution_facts(db, incident_id: str) -> list[tuple]:
+    """종료 · 분석의 활동 로그(#589) — 정리 종료는 INCIDENT_RESOLVE 한 행이고 분석 행은 없다."""
+    db.expire_all()
+    return [
+        (row.action, row.outcome.value, row.details)
+        for row in db.scalars(select(models.PlatformEvent).where(
+            models.PlatformEvent.target_id == incident_id,
+            models.PlatformEvent.action.in_(["INCIDENT_RESOLVE", "INCIDENT_ANALYZE"]),
+        ))
+    ]
+
+
+@pytest.mark.parametrize("outcome", [ExecutionStatus.SUCCESS, ExecutionStatus.FAILED],
+                         ids=["isolated", "isolation-failed"])
+@pytest.mark.parametrize("platform", [
+    lambda login_as, tenant_id: _central(login_as),
+    lambda login_as, tenant_id: _manager(login_as, tenant_id),
+], ids=["central-admin", "assigned-manager"])
+def test_platform_closes_a_pre_mitigated_incident_whose_analysis_the_suspension_held(
+    db, client_pg, login_as, make_tenant, published, outcome, platform,
+):
+    """시작하지 못한 분석은 결과로 짓지 않고 대기 그대로 둔 채 닫는다 — 재개 뒤에도 그 건은 분석하지 않는다."""
+    tenant_id = make_tenant()
+    incident_id = _held_after_pre_mitigation(db, tenant_id, outcome)
+    held = SimpleNamespace(incident_id=incident_id)
+    before = _effects(db, held)
+
+    login_as(UserRole.OPERATOR, tenant_id=tenant_id)
+    refused = _resolve(client_pg, held)
+    assert (refused.status_code, _code(refused)) == (409, "TENANT_SUSPENDED")
+    assert _effects(db, held) == before
+
+    seed = platform(login_as, tenant_id)
+    resolved = _resolve(client_pg, held)
+    assert resolved.status_code == 200, resolved.json()
+    body = resolved.json()
+    assert (body["status"], body["summary_lines"], body["recommendations"]) == ("RESOLVED", [], [])
+    assert body["analysis_result"]["status"] == "PENDING"
+    db.expire_all()
+    row = incidents_repo.get_incident(db, incident_id)
+    assert (
+        row.agent_invocation_status, row.agent_invocation_started_at, row.agent_failure_reason,
+        row.agent_no_action_reason, row.agent_reclaim_count,
+    ) == (AgentInvocationStatus.PENDING, None, None, None, 0)
+    [audit] = [event for event in audit_repo.list_by_incident(db, incident_id)
+               if event.action is AuditEventAction.INCIDENT_RESOLVED]
+    assert (audit.actor_kind, audit.actor_user_id) == (AuditActorKind.PLATFORM_USER, seed.user_id)
+    assert _resolution_facts(db, incident_id) == [
+        ("INCIDENT_RESOLVE", "SUCCEEDED", {"before": before[0].value, "after": "RESOLVED"}),
+    ]
+    assert [event.event_type for event in published] == [WsEventType.INCIDENT_UPDATED]
+
+    assert _resolve(client_pg, held).status_code == 200  # 이미 종료 — 기록을 늘리지 않는다
+    assert len(_resolution_facts(db, incident_id)) == 1
+
+    assert tenants_repo.resume_tenant(
+        db, tenant_id, result=TenantVerificationResult.OK, reason_code=None, now=datetime.now(UTC),
+    )
+    db.commit()
+    assert incident_id not in {listed for listed, _ in incidents_repo.list_pending_agent_analysis(db)}
+    assert not incidents_repo.claim_agent_invocation(db, incident_id, started_at=datetime.now(UTC))
+    db.rollback()
+
+
+@pytest.mark.parametrize("case", [
+    "tenant-active", "analysis-in-progress", "no-pre-mitigation", "isolation-running",
+])
+def test_the_held_analysis_cleanup_stays_narrow(db, client_pg, make_tenant, published, case):
+    """정리 예외 밖은 분석 끝을 기다리는 게이트(#447) 그대로다 — 플랫폼 운영자에게도 409 이고 남는 것이 없다."""
+    tenant_id = make_tenant()
+    if case == "no-pre-mitigation":
+        incident_id, *_ = _intake(db, _account_of(db, tenant_id))
+        assert incidents_repo.update_incident_status(
+            db, incident_id, expected=IncidentStatus.ANALYZING, next_status=IncidentStatus.FAILED,
+        )
+        db.commit()
+        _suspend(db, tenant_id)
+    elif case == "isolation-running":
+        incident_id, intake, instance = _intake(db, _account_of(db, tenant_id))
+        assert _isolate(db, incident_id, intake, instance).execution_id is not None
+        _suspend(db, tenant_id)
+    else:
+        incident_id = _held_after_pre_mitigation(
+            db, tenant_id, ExecutionStatus.FAILED, suspend=case != "tenant-active",
+        )
+        if case == "analysis-in-progress":
+            assert incidents_repo.claim_agent_invocation(db, incident_id, started_at=datetime.now(UTC))
+            db.commit()
+    held = SimpleNamespace(incident_id=incident_id)
+    before = _effects(db, held)
+
+    response = _resolve(client_pg, held)  # client_pg 기본 세션 = CENTRAL_ADMIN
+
+    assert (response.status_code, _code(response)) == (409, "INCIDENT_NOT_RESOLVABLE")
+    assert _effects(db, held) == before
+    assert _resolution_facts(db, incident_id) == []
+    assert published == []
 
 
 def test_assigned_manager_cannot_start_a_new_execution_on_a_suspended_tenant(

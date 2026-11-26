@@ -15,7 +15,10 @@
 # 소유하고, 이 모듈은 무엇을 언제 넘길지만 정합니다.
 #
 # 한 건이 가는 순서는 아래 하나입니다.
-#   1. 스캔      status=ANALYZING · agent_invocation_status=PENDING
+#   1. 스캔      status=ANALYZING · agent_invocation_status=PENDING. 정지(SUSPENDED) 테넌트의
+#                건은 집지 않는다 — 새 AI 분석을 시작하지 않는다(ADR-0012 §3 ①). 선점 뒤에
+#                걸린 정지는 고객 계정(NACL 조회)·모델에 들어가기 직전에 다시 읽어, 선점을
+#                회수 횟수 없이 놓는다(release_agent_invocation). 대기는 재개 뒤 다시 집힌다.
 #   2. 선점      claim_agent_invocation — PENDING→IN_PROGRESS 조건부 UPDATE 1건.
 #                성공한 호출자만 그래프를 부릅니다(ADR-0005 결정 2). 실패는 다른
 #                주체가 이미 가져간 것이라 건너뜁니다. **선점에 성공하면 곧바로
@@ -118,6 +121,7 @@ from schemas.agents import (
 )
 from schemas.api.actions import ExecutionStatus
 from schemas.api.incidents import IncidentCategory, ResponseMode, RiskLevel
+from schemas.api.tenants import TenantStatus
 from schemas.events import InitialRiskEvaluationResult, ThreatEventType, expected_mode_for
 from schemas.runbooks import RunbookId, TriggerSource
 from schemas.api.ws import WsEvent, WsEventType
@@ -146,6 +150,7 @@ from config import Settings, get_settings
 from db import mappers
 from db.repositories import incidents as incidents_repo
 from db.repositories import executions as executions_repo
+from db.repositories import tenants as tenants_repo
 from db.session import get_session_factory
 from logging_config import log_context
 from realtime import incident_event
@@ -176,6 +181,14 @@ class GraphInputUnavailable(Exception):
     ) -> None:
         super().__init__(message)
         self.reason = reason
+
+
+def tenant_suspended(db: Session, tenant_id: str | None) -> bool:
+    """새 AI 분석을 시작하지 않는 테넌트인가(ADR-0012 §3 ①). 소속 없는 기록(NULL)은 정지될 테넌트가 없다.
+
+    잠그지 않는다 — 이 읽기 뒤 트랜잭션을 닫고 NACL 조회·모델 호출로 가므로 FOR SHARE는 그 전에 풀린다.
+    """
+    return tenant_id is not None and tenants_repo.get_tenant_status(db, tenant_id) is TenantStatus.SUSPENDED
 
 
 def _rule_lookup_targets(graph_input: SecOpsGraphInput) -> list[str]:
@@ -218,11 +231,12 @@ class AgentDispatchReport:
     """스캔 1회 요약 — 로그와 테스트가 읽는 값이다."""
 
     scanned: int = 0
-    claimed: int = 0       # 선점에 성공해 그래프를 부른 Incident
+    claimed: int = 0       # 선점에 성공한 Incident(정지로 그래프 전에 놓은 suspended 포함)
     succeeded: int = 0     # SUCCEEDED — 요약 3줄 + 후보 1개 이상
     no_proposal: int = 0   # NO_PROPOSAL — 요약 3줄 + 후보 0개
     failed: int = 0        # FAILED — 그래프 오류이거나 Workflow 검증에서 걸린 출력
     skipped: int = 0       # 선점 실패(다른 주체가 이미 가져감)
+    suspended: int = 0     # 선점 뒤 테넌트 정지를 보고 모델 호출 전에 놓은 Claim
     unsupported: int = 0   # 지원하지 않는 분류
     reclaimed: int = 0     # 상한을 넘겨 PENDING으로 되돌린 IN_PROGRESS Claim
     exhausted: int = 0     # 회수 횟수가 상한에 닿아 FAILED로 닫은 IN_PROGRESS Claim
@@ -667,6 +681,7 @@ def _dispatch_one(
             # 접수와 분석 스캔이 겹쳐도 High 분석 입력은 선차단의 최신 결과를 본다.
             # 실행은 동일 예약/dispatcher 관문으로 가며 중간 commit 이후도 직렬화한다.
             incident = incidents_repo.get_incident(db, incident_id)
+            tenant_id = incident.tenant_id
             high = (
                 incident.category is IncidentCategory.SECOPS
                 and incident.initial_risk_level is RiskLevel.HIGH
@@ -678,6 +693,18 @@ def _dispatch_one(
                     db, incident_id, trigger_source=TriggerSource.PRE_MITIGATION_0_5S,
                     publish=publish,
                 )
+
+            # 스캔 목록을 읽은 뒤에 걸린 정지 — 고객 계정(NACL 조회)·모델에 들어가기 전에 다시 읽는다.
+            # 아직 아무것도 부르지 않았으므로 분석 기록 없이 선점만 놓는다. 재개 뒤 스캔이 다시 집는다
+            if tenant_suspended(db, tenant_id):
+                incidents_repo.release_agent_invocation(db, incident_id, started_at=started_at)
+                db.commit()
+                report.suspended += 1
+                logger.info(
+                    "agent_dispatch_tenant_suspended",
+                    extra={"incident_id": incident_id, "tenant_id": tenant_id},
+                )
+                return
 
             try:
                 graph_input = build_graph_input(db, incident_id)

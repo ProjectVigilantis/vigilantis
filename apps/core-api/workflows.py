@@ -762,9 +762,12 @@ def resolve_incident(
     # High 선차단이 실패해 분석 전에 FAILED가 된 건(FAILED + PENDING)은 분석 스캔이
     # 계속 집고(incidents_repo.list_pending_agent_analysis) 분석 저장도 FAILED에서
     # 받으므로(record_agent_analysis) 이 게이트는 분석이 끝나면 풀린다. (Issue #447)
+    # 정지 테넌트는 그 분석을 시작하지 않으므로(ADR-0012 §3 ①) 게이트가 정지 동안 풀리지 않는다 —
+    # 선차단이 끝난 건의 플랫폼 정리만 예외로 받는다(_held_analysis_cleanup).
     if (
         incident.category is IncidentCategory.SECOPS
         and incident.agent_invocation_status not in AGENT_TERMINAL_STATUSES
+        and not _held_analysis_cleanup(db, incident, executions)
     ):
         raise ApiError(ErrorCode.INCIDENT_NOT_RESOLVABLE)
 
@@ -799,6 +802,24 @@ def resolve_incident(
     db.commit()
     db.refresh(incident)  # UPDATE가 바꾼 상태·판단을 응답 조립 전에 되읽는다
     return True
+
+
+def _held_analysis_cleanup(
+    db: Session, incident: models.Incident, executions: Sequence[models.ActionExecution],
+) -> bool:
+    """정지로 시작하지 못한 분석이 남은 SecOps 건을 플랫폼 운영자가 닫는 자리인가(ADR-0012 §3).
+
+    High 선차단이 기록되고 끝나(진행 중 실행 없음 — 호출부가 먼저 본다) FAILED · AWAITING_CLOSURE 에 선 건의
+    분석이 대기(PENDING)인 채 테넌트가 정지된 경우뿐이다. 선점된 분석(IN_PROGRESS)은 결과를 더 낼 수 있어
+    받지 않는다. 고객사 행위자는 호출부의 정지 관문이 먼저 409 로 막으므로 여기 오는 것은 플랫폼 운영자다.
+    분석 기록은 만들지 않는다 — 대기 그대로 닫히고, 닫힌 건은 선점되지 않는다(claim_agent_invocation).
+    """
+    return (
+        incident.agent_invocation_status is AgentInvocationStatus.PENDING
+        and incident.status in (IncidentStatus.FAILED, IncidentStatus.AWAITING_CLOSURE)
+        and any(item.trigger_source is TriggerSource.PRE_MITIGATION_0_5S for item in executions)
+        and _tenant_suspended(db, incident.tenant_id)
+    )
 
 
 def _invalidate_executable_candidates(db: Session, incident_id: str) -> None:
