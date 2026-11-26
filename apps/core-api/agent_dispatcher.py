@@ -37,6 +37,7 @@
 #                원칙) —
 #                ⓐ 후보 evidence_ids ⊆ 입력 Evidence  ⓑ reviewed_risk_level=null(두 도메인)
 #                ⓒ PostgreSQL text·jsonb가 담을 수 있는 값인가(NUL 거절)
+#                ⓓ 출력의 조치 없음 이유 = 입력에서 서버가 확정한 이유
 #                어기면 후보 하나가 아니라 **출력 전체를 FAILED로** 바꿉니다. 어긋난
 #                출력에서 성한 후보만 골라 남기면, 서버가 하지 않은 판단이 관제 화면에
 #                남습니다(ai/agent.py _validate_output_contract와 같은 처분).
@@ -62,12 +63,16 @@
 # FinOps는 그래프 오류·출력 검증 위반·NO_PROPOSAL·가드레일 전부 거절을 FAILED로 닫는다.
 # 뒤 둘은 관제자에게 보여 줄 실행 가능한 조치가 없어 요약을 로그로만 남긴다(#285).
 # 입력 불가도 같은 처분이다. 근거 누락·빈 메뉴를 PENDING으로 남기면 다음 스캔에서도
-# 같은 입력으로 실패를 반복하기 때문이다(GraphInputUnavailable). 빈 메뉴와 IPv6 SSH
-# 출발지는 분석 고장이 아니라 제공할 자동 조치가 없는 것이라 사유 코드로 갈라 둔다(#434)
-# — 모델을 부르기 전에 닫고, 조회 응답이 NO_ACTION_AVAILABLE로 보여 준다.
+# 같은 입력으로 실패를 반복하기 때문이다(GraphInputUnavailable). FinOps 빈 메뉴는 분석
+# 고장이 아니라 제공할 자동 조치가 없는 것이라 사유 코드로 갈라 둔다(#434).
 #
 # SecOps는 고정 THREAT 근거·초기 판정과 Incident 접수 시 보존한 자산을 조립한다.
 # 근거 선행 1회 호출 뒤 코드가 실행 계획을 조립한다(#583).
+# 서버가 접수 사실로 빈 메뉴를 확정하면(ai/capabilities.secops_no_action_reason — 위협 유형·
+# IPv6 출발지·NACL 대상 0개/여러 개/사본 미확보) 그 이유를 실은 진단 전용 입력을 만든다. 같은
+# 그래프가 결정 칸 없는 진단 호출 1회로 근거 3줄만 받고, NACL 조회·규칙 번호 선택·실행 계획·
+# 가드레일은 열리지 않는다. 사본이 없는 기존 근거와 THREAT 근거 없음은 INSUFFICIENT_EVIDENCE,
+# 손상·불일치는 GRAPH_INPUT_UNAVAILABLE로 모델 전에 닫는다 — 조치 없음 이유를 지어내지 않는다.
 # 후보는 입력 근거·조치 대상·저장 가능성을 검증한 뒤 Workflow에 넘긴다.
 # FinOps 절감 예상만 잘못된 경우에는 INVALID로 남기고 실행 후보를 유지한다(#347).
 # SecOps 그래프는 위험도를 재평가하지 않으며 초기 위험도·사유·대응 모드를 덮어쓰지 않는다.
@@ -131,6 +136,7 @@ from ai.capabilities import (
     build_finops_capabilities,
     build_secops_capabilities,
     secops_action_targets,
+    secops_no_action_reason,
 )
 from ai.model_client import AIModelClient
 from ai.model_retry import RetryPolicy
@@ -172,12 +178,28 @@ class GraphInputUnavailable(Exception):
         self.reason = reason
 
 
+def _rule_lookup_targets(graph_input: SecOpsGraphInput) -> list[str]:
+    # 진단 전용 입력(서버가 확정한 빈 메뉴)은 규칙 번호를 정할 NACL이 없다 — 자산 사본이 없을 수도 있다
+    if not graph_input.capabilities:
+        return []
+    return secops_action_targets(graph_input.asset_context)[RunbookId.RUNBOOK_NACL_ADD_DENY.value]
+
+
+def list_open_secops_rule_numbers(db: Session, graph_input: SecOpsGraphInput) -> dict[str, set[int]]:
+    """같은 NACL의 열린 후보가 쓰는 번호(DB). 진단 전용 입력은 조회하지 않는다."""
+    targets = _rule_lookup_targets(graph_input)
+    return incidents_repo.list_open_nacl_rule_numbers(db, target_arns=targets) if targets else {}
+
+
 def resolve_secops_rule_numbers(
     graph_input: SecOpsGraphInput, *, open_rule_numbers: Mapping[str, set[int]],
 ) -> dict[str, int]:
-    """입력 스냅샷의 허용 대상만 조회한다. 호출 전에 DB 트랜잭션을 닫아야 한다."""
+    """입력 스냅샷의 허용 대상만 조회한다. 호출 전에 DB 트랜잭션을 닫아야 한다.
+
+    진단 전용 입력은 대상이 없어 AWS를 부르지 않고 빈 값이다.
+    """
     numbers = {}
-    for target in secops_action_targets(graph_input.asset_context)[RunbookId.RUNBOOK_NACL_ADD_DENY.value]:
+    for target in _rule_lookup_targets(graph_input):
         number, code = resolve_nacl_add_deny_rule_number(
             target, excluded_rule_numbers=open_rule_numbers.get(target, frozenset()),
         )
@@ -380,13 +402,20 @@ def _build_secops_input(db: Session, incident) -> SecOpsGraphInput:
 
     기존 근거에 사본이 없거나 누락됐어도 최신 Inventory로 재구성하지 않는다.
     수집을 기다리며 재조회하지 않고 기존 분석 실패 처리 경로를 따른다.
+    진단할 THREAT 근거가 없으면 근거 부족, 둘 이상이면 어느 쪽인지 정할 수 없는 손상 입력이다.
     """
     try:
         evidences = [mappers.to_evidence_item(row)
                      for row in incidents_repo.list_evidence(db, incident.incident_id)]
-        threat = _sole_evidence(evidences, EvidenceType.THREAT)
+        threats = [item for item in evidences if item.evidence_type is EvidenceType.THREAT]
+        if not threats:
+            raise GraphInputUnavailable(
+                "THREAT 근거가 없습니다", AnalysisFailureReason.INSUFFICIENT_EVIDENCE,
+            )
+        if len(threats) != 1:
+            raise GraphInputUnavailable(f"THREAT 근거가 {len(threats)}건입니다 (1건이어야 합니다)")
         return assemble_secops_input(
-            incident=incident, threat=threat,
+            incident=incident, threat=threats[0],
             executions=executions_repo.list_by_incident(db, incident.incident_id),
         )
     except ValidationError as exc:
@@ -398,26 +427,21 @@ def assemble_secops_input(*, incident, threat: EvidenceItem, executions) -> SecO
 
     자산·관계·로그는 THREAT의 접수 시 사본에서만 읽는다. 이 함수는 DB·모델·AWS를
     호출하지 않으며 별도 asset 인자로 저장 사본을 덮어쓸 수 없다.
+
+    사본이 없는 기존 근거는 무엇을 확보했는지 기록이 없어 근거 부족으로 닫는다. 사본이 대상
+    미확보(target_status)를 기록했으면 자산 없이 진단한다 — 둘을 같은 처분으로 묶지 않는다.
     """
     try:
         event = threat.content.event
         if (event.target_arn != incident.subject_arn
                 or event.threat_event_id != incident.threat_event_id):
             raise GraphInputUnavailable("위협 근거와 Incident 대상이 다릅니다")
-        # SSH 차단은 NACL CidrBlock(IPv4)으로만 실행된다. IPv6 출발지는 모델이 후보를 내도
-        # 파라미터 계약에서 거절되므로 과금 호출 전에 조치 없음으로 닫는다(#434)
-        if (event.event_type is ThreatEventType.SSH_BRUTE_FORCE
-                and ipaddress.ip_address(event.payload.source_ip).version != 4):
-            raise GraphInputUnavailable(
-                "SSH 출발지가 IPv4가 아니라 NACL 차단으로 표현할 수 없습니다",
-                AnalysisFailureReason.SOURCE_ADDRESS_UNSUPPORTED,
-            )
         context = threat.content.context
         if context is None:
-            raise GraphInputUnavailable("기존 Incident에 생성 시점 근거가 없습니다")
-        if context.target is None:
-            raise GraphInputUnavailable(f"생성 시점 대상 자산 근거 부족: {context.target_status}")
-        asset = context.target.asset
+            raise GraphInputUnavailable(
+                "기존 Incident에 생성 시점 근거가 없습니다", AnalysisFailureReason.INSUFFICIENT_EVIDENCE,
+            )
+        asset = context.target.asset if context.target is not None else None
         # response_mode는 이후 타이머가 바꿀 수 있다. 초기 입력에는 초기 위험도에
         # 대응하는 원래 모드를 복원하고 현재 Incident 대응 모드는 수정하지 않는다.
         initial = InitialRiskEvaluationResult(
@@ -441,13 +465,11 @@ def assemble_secops_input(*, incident, threat: EvidenceItem, executions) -> SecO
                                if execution.status is ExecutionStatus.SUCCESS else []),
                 result_summary=execution.error_summary or None,
             )
-        capabilities = build_secops_capabilities(
+        # 서버가 접수 사실로 빈 메뉴를 확정하면 진단 전용 입력이다. 이유는 분석 시점에 정해 저장된다
+        no_action = secops_no_action_reason(event=event, asset=asset)
+        capabilities = [] if no_action is not None else build_secops_capabilities(
             asset=asset, event_type=event.event_type, prior_isolation=isolation,
         )
-        if not capabilities:
-            raise GraphInputUnavailable(
-                "이 위협에 제공할 조치·조회 의존성이 없습니다", AnalysisFailureReason.NO_ACTION_AVAILABLE,
-            )
         basis = None
         if event.event_type is ThreatEventType.SSH_BRUTE_FORCE and evaluate_threat(event) == initial:
             # 저장된 초기 판정을 다시 쓰지 않는다. 같은 등급이어도 과거 분기를 재현한 값은 아니다.
@@ -458,9 +480,9 @@ def assemble_secops_input(*, incident, threat: EvidenceItem, executions) -> SecO
             evidences=[AgentEvidenceInput(evidence_id=threat.evidence_id,
                                          evidence_type=threat.evidence_type,
                                          content=threat.content)],
-            isolation_execution=isolation, capabilities=capabilities,
+            isolation_execution=isolation, capabilities=capabilities, no_action_reason=no_action,
         )
-    except ValidationError as exc:
+    except ValueError as exc:  # ValidationError와 주소가 아닌 저장 출발지(secops_no_action_reason)
         raise GraphInputUnavailable("저장된 SecOps 입력이 계약과 다릅니다") from exc
 
 
@@ -514,6 +536,10 @@ def _contract_violation(
     if output.reviewed_risk_level is not None:
         return _Violation(AnalysisFailureReason.REVIEWED_RISK_MISMATCH,
                           f"{graph_input.domain.value} 출력에 reviewed_risk_level이 실렸습니다")
+    # 조치 없음 이유는 서버 입력의 것이다 — 출력이 빼거나 바꾸거나 메뉴가 있던 분석에 붙이면 거절한다
+    if output.no_action_reason != _input_no_action_reason(graph_input):
+        return _Violation(AnalysisFailureReason.SERVER_VALUE_MISMATCH,
+                          "출력의 조치 없음 이유가 서버 입력과 다릅니다")
 
     offered = {item.evidence_id for item in graph_input.evidences}
     for candidate in output.candidates:
@@ -535,7 +561,9 @@ def _contract_violation(
             )
 
     if isinstance(graph_input, SecOpsGraphInput):
-        targets = secops_action_targets(graph_input.asset_context)
+        # 자산이 없는 진단 입력은 메뉴도 비어 있어 아래 첫 검사에서 거절된다
+        targets = (secops_action_targets(graph_input.asset_context)
+                   if graph_input.asset_context is not None else {})
         menu = {item.runbook_id for item in graph_input.capabilities}
         for candidate in output.candidates:
             if candidate.runbook_id not in menu:
@@ -572,11 +600,18 @@ def _contract_violation(
     return None
 
 
+def _input_no_action_reason(graph_input: AgentGraphInput):
+    return graph_input.no_action_reason if isinstance(graph_input, SecOpsGraphInput) else None
+
+
 def verify_graph_output(
     graph_input: AgentGraphInput, output: AgentGraphOutput, incident_id: str, *,
     nacl_rule_numbers: Mapping[str, int] | None = None,
 ) -> AgentGraphOutput:
-    """그래프 출력을 서비스 수용 계약에 대조하고 위반 시 분석 실패로 반환한다."""
+    """그래프 출력을 서비스 수용 계약에 대조하고 위반 시 분석 실패로 반환한다.
+
+    실패로 바꿀 때도 서버 입력의 조치 없음 이유는 남긴다(진단 실패).
+    """
     found = _contract_violation(graph_input, output, nacl_rule_numbers)
     if found is None:
         return output
@@ -586,7 +621,10 @@ def verify_graph_output(
     if found.target_arn is not None:
         extra["target_arn"] = found.target_arn
     logger.warning("agent_output_contract_violation", extra=extra)
-    return AgentGraphOutput(invocation_status=AgentInvocationStatus.FAILED, failure_reason=found.reason)
+    return AgentGraphOutput(
+        invocation_status=AgentInvocationStatus.FAILED, failure_reason=found.reason,
+        no_action_reason=_input_no_action_reason(graph_input),
+    )
 
 
 # ------------------------------------------------------------------------------
@@ -643,12 +681,10 @@ def _dispatch_one(
 
             try:
                 graph_input = build_graph_input(db, incident_id)
+                # 진단 전용 입력(서버가 확정한 빈 메뉴)은 NACL 조회·규칙 번호 선택을 열지 않는다
                 open_rule_numbers = (
-                    incidents_repo.list_open_nacl_rule_numbers(
-                        db, target_arns=secops_action_targets(graph_input.asset_context)[
-                            RunbookId.RUNBOOK_NACL_ADD_DENY.value
-                        ],
-                    ) if isinstance(graph_input, SecOpsGraphInput) else {}
+                    list_open_secops_rule_numbers(db, graph_input)
+                    if isinstance(graph_input, SecOpsGraphInput) else {}
                 )
                 owner = workflows.tenant_access_for(db, incident.tenant_id)
                 # 현재 NACL 조회·모델 호출 동안 읽기 트랜잭션을 열어 두지 않는다.

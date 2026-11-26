@@ -1,6 +1,7 @@
 """저장된 SecOps Incident 입력으로 실제 모델 그래프 1회. DB 결과 저장·AWS 변경 없음.
 
-후보 번호를 정하기 위한 현재 NACL 조회는 수행한다.
+조치 메뉴가 있는 입력은 후보 번호를 정하기 위한 현재 NACL 조회를 수행한다. 서버가 빈 메뉴를
+확정한 진단 전용 입력(자산 사본이 없을 수 있다)은 운영 분석과 같이 NACL 조회 없이 진단 호출 1회다.
 
 실행 전에 모델 1열·그래프 1회(모델 호출 1회, SDK 재시도 별도)의 비용과
 예상 시간을 확인하고 승인을 받는다. 입력 ID는 --incident-id로 명시한다.
@@ -17,11 +18,11 @@ for path in (ROOT / "apps/core-api", ROOT / "packages"):
 
 from agent_dispatcher import (  # noqa: E402
     build_graph_input,
+    list_open_secops_rule_numbers,
     resolve_secops_rule_numbers,
     verify_graph_output,
 )
 from ai.agent import run_secops_graph  # noqa: E402
-from ai.capabilities import secops_action_targets
 from ai.openai_client import build_openai_model_client  # noqa: E402
 from db.repositories import incidents as incidents_repo
 from db.session import get_session_factory  # noqa: E402
@@ -37,9 +38,7 @@ def main():
         graph_input = build_graph_input(db, args.incident_id)
         if not isinstance(graph_input, SecOpsGraphInput):
             parser.error("SECOPS Incident가 필요합니다")
-        open_rule_numbers = incidents_repo.list_open_nacl_rule_numbers(
-            db, target_arns=secops_action_targets(graph_input.asset_context)["RUNBOOK_NACL_ADD_DENY"],
-        )
+        open_rule_numbers = list_open_secops_rule_numbers(db, graph_input)
     if args.check_input:
         print(json.dumps({"input_valid": True, "model_calls": 0,
                           "capabilities": [item.runbook_id.value for item in graph_input.capabilities]}))

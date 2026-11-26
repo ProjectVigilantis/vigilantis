@@ -31,7 +31,7 @@ from schemas.evidence import EvidenceType
 from schemas.runbooks import RunbookId, TriggerSource
 from security import isolation_recommendation, soar
 from services import guardduty
-from tests.test_agent_dispatcher import _cycle, _passing_precheck, _secops_client
+from tests.test_agent_dispatcher import _cycle, _diagnosis_client, _passing_precheck
 from tests.test_auto_isolation_workflow import INSTANCE_ID, _executions
 from tests.test_guardduty_ingress import FakeGuardDuty, _events, _finding, _incident_of, _ingest
 from tests.test_protected_auto_isolation import _protect_asset_for_approval
@@ -88,7 +88,8 @@ def _protected_guardduty(db, make_tenant, monkeypatch, service):
     assert _ingest(world)["incidents_created"] == 1
     incident = _incident_of(world, _events(world)[0])
     monkeypatch.setattr(workflows.executor, "precheck", lambda *args, **kwargs: _passing_precheck(None))
-    assert _cycle(db, _secops_client(db, incident.incident_id)).errored == 0
+    # GuardDuty는 AI 조치 메뉴가 없어 진단 호출만 나간다 — 격리 후보는 서버가 따로 공급한다
+    assert _cycle(db, _diagnosis_client()).errored == 0
     return SimpleNamespace(
         incident_id=incident.incident_id, tenant_id=tenant_id, target=target, finding=finding,
     )

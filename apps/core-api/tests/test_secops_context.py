@@ -123,8 +123,10 @@ def test_secops_context_missing_target_is_not_backfilled_on_later_collection(db,
     assert evidence.context.target_status == "not_collected"
     assert evidence.context.target is None and evidence.context.log_evidence is not None
     seed(db)
-    with pytest.raises(GraphInputUnavailable, match="not_collected"):
-        build_graph_input(db, outcome.incident_id)
+    # 나중 수집이 사본을 채우지 않는다 — 대상 미확보 그대로 자산 없이 진단하는 입력이 된다
+    data = build_graph_input(db, outcome.incident_id)
+    assert data.asset_context is None and data.capabilities == []
+    assert data.no_action_reason.value == "NACL_TARGET_UNAVAILABLE"
     assert saved(db, outcome.incident_id) == evidence
     assert client_pg.get(f"/api/v1/incidents/{outcome.incident_id}").json()["initial_risk_level"] == "HIGH"
 
@@ -170,8 +172,9 @@ def test_secops_context_legacy_evidence_is_readable_but_not_rebuilt_from_latest_
     db.commit()
     assert saved(db, result.incident_id).context is None
     assert client_pg.get(f"/api/v1/incidents/{result.incident_id}").status_code == 200
-    with pytest.raises(GraphInputUnavailable, match="기존 Incident"):
+    with pytest.raises(GraphInputUnavailable, match="기존 Incident") as raised:
         build_graph_input(db, result.incident_id)
+    assert raised.value.reason.value == "INSUFFICIENT_EVIDENCE"
 
 
 @pytest.mark.parametrize("problem", ["not_collected", "absent", "missing_collection", "type_or_scope_mismatch", "relation_run_mismatch"])
@@ -198,8 +201,11 @@ def test_secops_context_invalid_related_observations_are_recorded_not_offered(db
     assert context.target_status == "available"
     assert [r.asset.arn for r in context.related_assets] == [SG]
     assert [(r.target_arn, r.reason) for r in context.relation_issues] == [(NACL, problem)]
-    with pytest.raises(GraphInputUnavailable, match="조치"):
-        build_graph_input(db, result.incident_id)
+    # 쓸 수 없는 관계는 차단 대상이 아니다 — 메뉴 없이 진단하는 입력이며 사본의 자산은 그대로다
+    data = build_graph_input(db, result.incident_id)
+    assert data.capabilities == []
+    assert data.no_action_reason.value == "NACL_TARGET_UNAVAILABLE"
+    assert data.asset_context == context.target.asset
     assert incidents_repo.get_incident(db, result.incident_id).initial_risk_level is RiskLevel.HIGH
 
 

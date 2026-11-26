@@ -843,6 +843,10 @@ class Incident(Base):
     # 어휘가 분석 단계와 함께 늘어나므로 PG enum이 아니라 문자열로 둔다 — enum이면 코드마다
     # 마이그레이션이 필요하다. initial_risk_reason_codes도 DB에서는 타입 없이 둔다
     agent_failure_reason: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    # 서버가 접수 사실로 확정한 조치 없음 이유(schemas.api.analysis.AnalysisNoActionReason). 실패 사유와
+    # 독립이며 진단이 NO_PROPOSAL·FAILED로 닫힌 호출에만 남는다. 분석 시점에 쓰고 조회 때 다시 계산하지
+    # 않는다. 실패 사유와 같은 이유로 문자열이다
+    agent_no_action_reason: Mapped[str | None] = mapped_column(String(64), nullable=True)
     # 상한 초과로 IN_PROGRESS를 되돌린 횟수 — 회수마다 과금되는 재분석이 한 번 더 나가므로
     # agent_dispatcher가 이 수로 재분석 상한을 건다(#434 4-2). Python 기본값을 두지 않는 것은
     # Core insert가 그 칸을 실어 이 리비전 이전으로 내린 DB에서 깨지기 때문이다
@@ -926,6 +930,13 @@ class Incident(Base):
         CheckConstraint(
             "agent_failure_reason IS NULL OR agent_invocation_status = 'FAILED'",
             name="failure_reason_when_failed",
+        ),
+        # 조치 없음 이유는 진단이 끝난(NO_PROPOSAL) 호출과 진단이 실패한(FAILED) 호출에만 남는다
+        # (schemas/agents.py no_action_reason 계약). 선점·회수가 함께 비운다
+        CheckConstraint(
+            "agent_no_action_reason IS NULL"
+            " OR agent_invocation_status IN ('NO_PROPOSAL', 'FAILED')",
+            name="no_action_reason_when_closed",
         ),
         Index("ix_incidents_status", "status"),
         Index("ix_incidents_category", "category"),

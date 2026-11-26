@@ -22,7 +22,10 @@ class AnalysisFailureReason(StrEnum):
     """
 
     # 모델 호출 — ai/model_client.py 경계 예외 3갈래. 왕복의 어느 자리인지는 phase가 가른다
-    MODEL_REJECTED = "MODEL_REJECTED"                    # 인증·요청 거절, 모델 refusal
+    MODEL_REJECTED = "MODEL_REJECTED"                    # 인증·요청 거절, 조치 경로·과거 기록의 모델 refusal
+    # SecOps 진단 전용 호출에서 제공자가 실제로 응답을 거절했다(FailureKind.REFUSAL). 조치 경로는
+    # 호환을 위해 MODEL_REJECTED를 유지한다
+    MODEL_REFUSAL = "MODEL_REFUSAL"
     MODEL_CONTRACT_VIOLATION = "MODEL_CONTRACT_VIOLATION"  # 요청 직렬화·응답 파싱 실패
     MODEL_UNAVAILABLE = "MODEL_UNAVAILABLE"              # 제한시간·일시 오류(재시도 소진)
     # 후보 — 모델이 지어낼 수 없는 값을 지어낸 경우
@@ -41,7 +44,11 @@ class AnalysisFailureReason(StrEnum):
     SSH_DENY_PARAMETER_MISMATCH = "SSH_DENY_PARAMETER_MISMATCH"
     UNSTORABLE_VALUE = "UNSTORABLE_VALUE"
     # 입력 — 모델을 부르기 전에 닫는다(agent_dispatcher.GraphInputUnavailable)
-    GRAPH_INPUT_UNAVAILABLE = "GRAPH_INPUT_UNAVAILABLE"
+    GRAPH_INPUT_UNAVAILABLE = "GRAPH_INPUT_UNAVAILABLE"        # 손상·불일치 입력
+    # SecOps 진단에 쓸 THREAT 근거나 접수 시 사본이 없다. 사본이 대상 미확보를 기록한 경우와 다르다
+    INSUFFICIENT_EVIDENCE = "INSUFFICIENT_EVIDENCE"
+    # 아래 둘은 FinOps 빈 메뉴와, SecOps 진단 도입 전에 닫힌 기록이다. SecOps는 이제 같은 사실을
+    # AnalysisNoActionReason으로 남기고 분석(진단)을 마친다
     NO_ACTION_AVAILABLE = "NO_ACTION_AVAILABLE"                # 이 위협·자산에 제공할 조치 메뉴가 없다
     SOURCE_ADDRESS_UNSUPPORTED = "SOURCE_ADDRESS_UNSUPPORTED"  # SSH 출발지가 IPv4가 아니다(NACL CidrBlock 불가)
     # 회수 — IN_PROGRESS가 상한을 넘겨 되돌린 횟수가 재분석 상한에 닿았다(agent_dispatcher)
@@ -55,6 +62,18 @@ NO_ACTION_FAILURE_REASONS: frozenset[AnalysisFailureReason] = frozenset({
 })
 
 
+class AnalysisNoActionReason(StrEnum):
+    """서버가 접수 사실(THREAT·접수 사본)로 확정한 '제공할 자동 조치 없음'의 이유. 실패 사유와 독립이다.
+
+    조치 불필요·위협 해소 판정이 아니다. 분석 시점에 저장하고(incidents.agent_no_action_reason) 조회 때
+    다시 계산하지 않는다. 진단이 끝나면 NO_PROPOSAL, 진단이 실패하면 FAILED와 함께 온다.
+    """
+
+    NO_ACTION_AVAILABLE = "NO_ACTION_AVAILABLE"                # 이 위협 유형에 제공하는 자동 조치가 없다
+    SOURCE_ADDRESS_UNSUPPORTED = "SOURCE_ADDRESS_UNSUPPORTED"  # SSH 출발지가 IPv4가 아니다(NACL CidrBlock 불가)
+    NACL_TARGET_UNAVAILABLE = "NACL_TARGET_UNAVAILABLE"        # 접수 사본에서 직접 연결 NACL을 하나로 정할 수 없다
+
+
 class AnalysisResultStatus(str, Enum):
     PENDING = "PENDING"
     IN_PROGRESS = "IN_PROGRESS"
@@ -63,7 +82,8 @@ class AnalysisResultStatus(str, Enum):
     GUARDRAIL_REJECTED = "GUARDRAIL_REJECTED"
     FAILED = "FAILED"
     # 분석 호출은 FAILED로 닫혔지만 원인이 분석 고장이 아니라 제공할 자동 조치가 없는 것.
-    # 모델을 부르지 않았고 인시던트는 FAILED(관제자 종료 처리 대상)로 남는다
+    # 모델을 부르지 않았고 인시던트는 FAILED(관제자 종료 처리 대상)로 남는다. SecOps 진단 도입 전
+    # 기록만 이 상태다 — 이제 같은 사실은 NO_PROPOSAL·FAILED에 no_action_reason으로 온다
     NO_ACTION_AVAILABLE = "NO_ACTION_AVAILABLE"
     UNAVAILABLE = "UNAVAILABLE"  # 저장된 평가가 없어 성공·전체 거절을 확정할 수 없음
 
@@ -84,9 +104,16 @@ class AnalysisResult(BaseModel):
     guardrail_rejections: list[GuardrailRejection] = Field(default_factory=list)
     # 분석 호출이 FAILED로 닫힌 사유 코드. 사유 기록 이전에 닫힌 건은 FAILED여도 null이다
     failure_reason: AnalysisFailureReason | None = None
+    # 서버가 확정한 빈 메뉴의 이유. 진단 결과(NO_PROPOSAL)와 진단 실패(FAILED)에만 오고, 진단 도입 전
+    # 기록·메뉴가 있었던 분석은 null이다
+    no_action_reason: AnalysisNoActionReason | None = None
 
     @model_validator(mode="after")
     def _reason_matches_status(self):
+        if self.no_action_reason is not None and self.status not in (
+            AnalysisResultStatus.NO_PROPOSAL, AnalysisResultStatus.FAILED,
+        ):
+            raise ValueError("no_action_reason은 NO_PROPOSAL·FAILED에만 옵니다")
         no_action = self.failure_reason in NO_ACTION_FAILURE_REASONS
         if (self.status is AnalysisResultStatus.NO_ACTION_AVAILABLE) != no_action:
             raise ValueError(

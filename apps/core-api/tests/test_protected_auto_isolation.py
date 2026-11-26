@@ -39,7 +39,8 @@ from tests.test_auto_isolation_workflow import (
 )
 from tests.test_tenant_auto_action import ACCOUNT, _attach, _tenant
 from tests.test_agent_dispatcher import (
-    EC2_ARN, _cycle, _failing_precheck, _passing_precheck, _pending_secops, _secops_client,
+    EC2_ARN, _cycle, _diagnosis_client, _failing_precheck, _passing_precheck, _pending_secops,
+    _secops_client,
 )
 from tests.test_guardduty_ingress import FakeGuardDuty, _events, _finding, _incident_of, _ingest
 
@@ -148,7 +149,7 @@ def test_protected_isolation_is_offered_by_server_without_rewriting_ai_input(
 
 @pytest.mark.parametrize("analysis_case, expected_analysis", [
     ("no_proposal", "NO_PROPOSAL"),
-    ("ipv6", "NO_ACTION_AVAILABLE"),
+    ("ipv6", "NO_PROPOSAL"),  # 빈 메뉴의 진단 — 서버 격리 후보와 별개로 이유를 싣는다
     ("nacl_unavailable", "FAILED"),
     ("ai_rejected", "GUARDRAIL_REJECTED"),
 ])
@@ -174,7 +175,8 @@ def test_server_isolation_does_not_turn_missing_ai_action_into_ai_success(
     monkeypatch.setattr(
         agent_dispatcher, "resolve_nacl_add_deny_rule_number", lambda *args, **kwargs: rule_result,
     )
-    client = _secops_client(db, incident_id, candidates=analysis_case != "no_proposal")
+    client = (_diagnosis_client() if analysis_case == "ipv6"
+              else _secops_client(db, incident_id, candidates=analysis_case != "no_proposal"))
     report = _cycle(db, client)
     assert report.errored == 0
     response = client_pg.get(f"/api/v1/incidents/{incident_id}")
@@ -183,8 +185,13 @@ def test_server_isolation_does_not_turn_missing_ai_action_into_ai_success(
     assert detail["status"] == "AWAITING_APPROVAL"
     assert [item["runbook_id"] for item in detail["recommendations"]] == ["RUNBOOK_EC2_ISOLATE"]
     assert detail["analysis_result"]["status"] == expected_analysis
-    if analysis_case in {"ipv6", "nacl_unavailable"}:
+    assert detail["analysis_result"]["no_action_reason"] == (
+        "SOURCE_ADDRESS_UNSUPPORTED" if analysis_case == "ipv6" else None
+    )
+    if analysis_case == "nacl_unavailable":
         assert client.sent == []
+    if analysis_case == "ipv6":
+        assert len(client.sent) == 1
     incident = db.get(models.Incident, incident_id)
     assert incident.agent_wait_started_at is None
     assert incident.response_deadline_at is None
@@ -373,23 +380,23 @@ def test_protected_guardduty_gets_approval_only_without_claiming_an_automatic_sk
         return _passing_precheck(None)
 
     monkeypatch.setattr(workflows.executor, "precheck", precheck)
-    client = _secops_client(db, incident.incident_id)
+    client = _diagnosis_client()
     assert _cycle(db, client).errored == 0
-    assert client.sent == []
+    assert len(client.sent) == 1
     response = client_pg.get(f"/api/v1/incidents/{incident.incident_id}")
     assert response.status_code == 200
     detail = response.json()
     if suspended_before_analysis:
-        assert detail["status"] == "FAILED"
+        assert detail["status"] == "AWAITING_CLOSURE"
         assert detail["recommendations"] == []
-        assert detail["analysis_result"]["status"] == "NO_ACTION_AVAILABLE"
+        assert detail["analysis_result"]["status"] == "NO_PROPOSAL"
         assert checked == []
         assert _executions(db, incident.incident_id) == []
         assert events_repo.list_by_incident(db, incident.incident_id) == []
         return
     assert detail["status"] == "AWAITING_APPROVAL"
     assert [item["runbook_id"] for item in detail["recommendations"]] == ["RUNBOOK_EC2_ISOLATE"]
-    assert detail["analysis_result"]["status"] == "NO_ACTION_AVAILABLE"
+    assert detail["analysis_result"]["status"] == "NO_PROPOSAL"
     if severity == 5.0:
         assert detail["auto_isolation_block"] == "THREAT_TYPE_NOT_ELIGIBLE"
         assert db.get(models.Incident, incident.incident_id).response_deadline_at is None

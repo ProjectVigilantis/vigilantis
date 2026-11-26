@@ -2,8 +2,10 @@
 
 공개 응답(analysis_result)에는 SecOps만 싣는다(api/incidents.py 계약). 판정 자체는
 도메인과 무관해 분석 종결 로그(workflows.record_agent_analysis)도 같은 판정을 쓴다(#424).
-FAILED 호출은 저장된 사유 코드로 가른다 — 제공할 자동 조치가 없어 닫힌 건(빈 메뉴·IPv6
-SSH 출발지)은 NO_ACTION_AVAILABLE, 그 밖은 FAILED이며 둘 다 사유를 싣는다(#434).
+FAILED 호출은 저장된 사유 코드로 가른다 — 제공할 자동 조치가 없어 닫힌 진단 도입 전 기록(빈 메뉴·
+IPv6 SSH 출발지)은 NO_ACTION_AVAILABLE, 그 밖은 FAILED이며 둘 다 사유를 싣는다(#434).
+서버가 확정한 조치 없음 이유는 분석 시점에 저장된 값을 그대로 싣는다 — 조회 때 근거에서 다시
+계산하지 않는다. 진단 결과(NO_PROPOSAL)와 진단 실패(FAILED)가 함께 싣는다.
 """
 
 from collections.abc import Sequence
@@ -13,6 +15,7 @@ from sqlalchemy.orm import Session
 from schemas.api.analysis import (
     NO_ACTION_FAILURE_REASONS,
     AnalysisFailureReason,
+    AnalysisNoActionReason,
     AnalysisResult,
     AnalysisResultStatus,
     GuardrailRejection,
@@ -51,17 +54,31 @@ def _stored_failure_reason(value: str | None) -> AnalysisFailureReason | None:
         return None
 
 
+def _stored_no_action_reason(value: str | None) -> AnalysisNoActionReason | None:
+    # 실패 사유와 같은 이유로 모르는 값은 공개하지 않는다
+    try:
+        return None if value is None else AnalysisNoActionReason(value)
+    except ValueError:
+        return None
+
+
 def analysis_result_from(
     invocation_status: AgentInvocationStatus,
     candidates: Sequence[tuple[models.RunbookCandidate, models.GuardrailEvaluation | None]],
     *,
     failure_reason: AnalysisFailureReason | None,
+    no_action_reason: AnalysisNoActionReason | None = None,
 ) -> AnalysisResult:
-    """분석 호출 상태와 저장된 후보별 원래 평가·실패 사유 → 분석이 어떻게 끝났는지."""
+    """분석 호출 상태와 저장된 후보별 원래 평가·실패 사유·조치 없음 이유 → 분석이 어떻게 끝났는지."""
     if invocation_status is AgentInvocationStatus.FAILED:
-        status = (AnalysisResultStatus.NO_ACTION_AVAILABLE
-                  if failure_reason in NO_ACTION_FAILURE_REASONS else AnalysisResultStatus.FAILED)
-        return AnalysisResult(status=status, failure_reason=failure_reason)
+        if failure_reason in NO_ACTION_FAILURE_REASONS:
+            # 진단 도입 전 기록 — 이유 칸은 이 상태와 함께 오지 않는다
+            return AnalysisResult(status=AnalysisResultStatus.NO_ACTION_AVAILABLE,
+                                  failure_reason=failure_reason)
+        return AnalysisResult(status=AnalysisResultStatus.FAILED, failure_reason=failure_reason,
+                              no_action_reason=no_action_reason)
+    if invocation_status is AgentInvocationStatus.NO_PROPOSAL:
+        return AnalysisResult(status=AnalysisResultStatus.NO_PROPOSAL, no_action_reason=no_action_reason)
     if invocation_status is not AgentInvocationStatus.SUCCEEDED:
         return AnalysisResult(status=AnalysisResultStatus(invocation_status.value))
     rejected = [
@@ -94,6 +111,7 @@ def load_analysis_results(
             analysis_result_from(
                 row.agent_invocation_status, evaluations.get(row.incident_id, []),
                 failure_reason=_stored_failure_reason(row.agent_failure_reason),
+                no_action_reason=_stored_no_action_reason(row.agent_no_action_reason),
             )
             if row.category is IncidentCategory.SECOPS
             else None

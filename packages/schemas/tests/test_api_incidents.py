@@ -571,6 +571,7 @@ def test_analysis_result_roundtrip_and_default_rejections(status):
     dto = AnalysisResult(status=status, failure_reason=reason)
     assert dto.model_dump(mode="json") == {
         "status": status.value, "guardrail_rejections": [], "failure_reason": reason,
+        "no_action_reason": None,
     }
     assert AnalysisResult.model_validate_json(dto.model_dump_json()) == dto
 
@@ -580,11 +581,44 @@ def test_analysis_result_roundtrip_and_default_rejections(status):
     ("NO_ACTION_AVAILABLE", "SOURCE_ADDRESS_UNSUPPORTED"),
     ("FAILED", "MODEL_UNAVAILABLE"),
     ("FAILED", "GRAPH_INPUT_UNAVAILABLE"),
+    ("FAILED", "INSUFFICIENT_EVIDENCE"),
+    ("FAILED", "MODEL_REFUSAL"),
     ("FAILED", None),  # 사유 기록 이전에 닫힌 분석
 ])
 def test_analysis_result_carries_failure_reason_for_failed_and_no_action(status, reason):
-    data = {"status": status, "guardrail_rejections": [], "failure_reason": reason}
+    data = {"status": status, "guardrail_rejections": [], "failure_reason": reason,
+            "no_action_reason": None}
     assert AnalysisResult.model_validate(data).model_dump(mode="json") == data
+
+
+@pytest.mark.parametrize("status, failure_reason, no_action_reason", [
+    # 진단이 끝난 빈 메뉴 — 상태는 NO_PROPOSAL 그대로이고 이유가 갈래를 가른다
+    ("NO_PROPOSAL", None, "NO_ACTION_AVAILABLE"),
+    ("NO_PROPOSAL", None, "SOURCE_ADDRESS_UNSUPPORTED"),
+    ("NO_PROPOSAL", None, "NACL_TARGET_UNAVAILABLE"),
+    # 진단 실패 — 실제 실패 사유와 서버가 확정한 조치 없음 이유가 함께 간다
+    ("FAILED", "MODEL_REFUSAL", "NACL_TARGET_UNAVAILABLE"),
+    ("FAILED", "MODEL_UNAVAILABLE", "NO_ACTION_AVAILABLE"),
+])
+def test_analysis_result_carries_the_server_no_action_reason_beside_the_status(
+    status, failure_reason, no_action_reason,
+):
+    data = {"status": status, "guardrail_rejections": [], "failure_reason": failure_reason,
+            "no_action_reason": no_action_reason}
+    assert AnalysisResult.model_validate(data).model_dump(mode="json") == data
+
+
+@pytest.mark.parametrize("status", [
+    "PROPOSALS_GENERATED", "GUARDRAIL_REJECTED", "PENDING", "IN_PROGRESS", "UNAVAILABLE",
+])
+def test_analysis_result_keeps_no_action_reason_off_other_statuses(status):
+    with pytest.raises(ValidationError):
+        AnalysisResult.model_validate({"status": status, "no_action_reason": "NO_ACTION_AVAILABLE"})
+
+
+def test_analysis_result_rejects_unknown_no_action_reason():
+    with pytest.raises(ValidationError):
+        AnalysisResult.model_validate({"status": "NO_PROPOSAL", "no_action_reason": "UNKNOWN"})
 
 
 @pytest.mark.parametrize("status, reason", [
@@ -606,7 +640,7 @@ def test_analysis_result_serializes_public_rejection(reason_code):
     data = {"status": "GUARDRAIL_REJECTED", "guardrail_rejections": [{
         "runbook_id": "RUNBOOK_NACL_ADD_DENY", "failed_step": "AWS_DRY_RUN",
         "reason_code": reason_code,
-    }], "failure_reason": None}
+    }], "failure_reason": None, "no_action_reason": None}
     assert AnalysisResult.model_validate(data).model_dump(mode="json") == data
 
 

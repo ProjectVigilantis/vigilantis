@@ -545,19 +545,28 @@ export type ResolutionJudgement = (typeof RESOLUTION_JUDGEMENTS)[number];
 /* ──────────────────────── analysis.py · guardrails.py ──────────────────────── */
 
 /**
- * `NO_ACTION_AVAILABLE`은 분석 호출이 실패로 닫혔지만 원인이 분석 고장이 아니라 제공할 자동 조치가
- * 없는 것이다(빈 조치 메뉴·IPv6 SSH 출발지, #434). 모델을 부르지 않았고 인시던트는 종료 처리 대상이다.
+ * 조치 후보 없는 유효한 진단은 `NO_PROPOSAL`이다. 기존 `NO_ACTION_AVAILABLE`도 조회를 지원한다.
+ * 서버의 자동 조치 부재는 `no_action_reason`으로 분석 성공·실패와 독립해서 전달한다.
  */
 export type AnalysisResultStatus =
   | 'PENDING' | 'IN_PROGRESS' | 'PROPOSALS_GENERATED' | 'NO_PROPOSAL'
   | 'GUARDRAIL_REJECTED' | 'FAILED' | 'NO_ACTION_AVAILABLE' | 'UNAVAILABLE';
 
+/** 서버가 제공할 자동 조치가 없는 이유. 조치 불필요·위협 해소 판정이 아니다. */
+export type AnalysisNoActionReason =
+  | 'NO_ACTION_AVAILABLE'
+  | 'SOURCE_ADDRESS_UNSUPPORTED'
+  | 'NACL_TARGET_UNAVAILABLE';
+
 /** 분석 호출이 FAILED로 닫힌 사유 코드(analysis.py `AnalysisFailureReason`). */
 export type AnalysisFailureReason =
   // 모델 호출
+  // MODEL_REJECTED는 인증·요청 거절 또는 과거 refusal로, 실제 모델 거부를 확정하지 않는다.
   | 'MODEL_REJECTED'
+  | 'MODEL_REFUSAL'
   | 'MODEL_CONTRACT_VIOLATION'
   | 'MODEL_UNAVAILABLE'
+  | 'INSUFFICIENT_EVIDENCE'
   // 후보
   | 'RUNBOOK_NOT_OFFERED'
   | 'TARGET_NOT_ALLOWED'
@@ -615,14 +624,16 @@ export interface GuardrailRejection {
 export interface AnalysisResult {
   status: AnalysisResultStatus;
   guardrail_rejections: GuardrailRejection[];
-  /** `FAILED`·`NO_ACTION_AVAILABLE`의 사유 코드. 그 밖의 상태와 사유 기록 이전에 닫힌 건은 null. */
+  /** 분석 실패 사유. 기존 `NO_ACTION_AVAILABLE` 기록의 조치 없음 사유도 보존한다. */
   failure_reason: AnalysisFailureReason | null;
+  /** 분석 실패 사유와 독립. 이전 응답은 필드가 없거나 null일 수 있다. */
+  no_action_reason?: AnalysisNoActionReason | null;
 }
 
 export interface IncidentResponse extends IncidentListItem {
   /** 저장된 SECOPS 분석 결과. 종료나 제안 소진으로 바뀌지 않는다. */
   analysis_result: AnalysisResult | null;
-  /** 분석 완료 시 정확히 3개, 분석 중·실패 시 빈 배열. */
+  /** 저장된 진단 요약 3줄. 추천 유무와 독립이며, 저장된 요약이 없으면 빈 배열. */
   summary_lines: string[];
   evidence_ids: string[];
   recommendations: RecommendationItem[];

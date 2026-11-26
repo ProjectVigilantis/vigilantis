@@ -18,7 +18,7 @@ from typing import Optional
 from sqlalchemy import and_, or_, select, update
 from sqlalchemy.orm import Session
 
-from schemas.api.analysis import AnalysisFailureReason
+from schemas.api.analysis import AnalysisFailureReason, AnalysisNoActionReason
 from schemas.api.incidents import (
     IncidentCategory,
     IncidentStatus,
@@ -350,6 +350,7 @@ def claim_agent_invocation(
             agent_invocation_status=AgentInvocationStatus.IN_PROGRESS,
             agent_invocation_started_at=started_at,
             agent_failure_reason=None,
+            agent_no_action_reason=None,
         )
     )
     return result.rowcount == 1
@@ -363,10 +364,12 @@ def finish_agent_invocation(
     summary_lines: Optional[Sequence[str]] = None,
     reviewed_risk_level: Optional[RiskLevel] = None,
     failure_reason: AnalysisFailureReason | None = None,
+    no_action_reason: AnalysisNoActionReason | None = None,
 ) -> bool:
     """IN_PROGRESS → Terminal 3종만 허용한다. Terminal은 다시 Claim되지 않는다.
 
     failure_reason은 FAILED일 때만 저장하고 그 밖의 Terminal에서는 비운다(#434).
+    no_action_reason은 NO_PROPOSAL·FAILED일 때만 저장한다 — 진단 결과와 진단 실패가 함께 싣는다.
     """
     if terminal_status not in AGENT_TERMINAL_STATUSES:
         raise ValueError(f"Terminal 상태가 아닙니다: {terminal_status}")
@@ -375,6 +378,11 @@ def finish_agent_invocation(
         "agent_failure_reason": (
             failure_reason.value
             if terminal_status is AgentInvocationStatus.FAILED and failure_reason is not None
+            else None
+        ),
+        "agent_no_action_reason": (
+            no_action_reason.value
+            if terminal_status is not AgentInvocationStatus.SUCCEEDED and no_action_reason is not None
             else None
         ),
     }
@@ -408,6 +416,7 @@ def reset_agent_invocation(db: Session, incident_id: str) -> bool:
             agent_invocation_status=AgentInvocationStatus.PENDING,
             agent_invocation_started_at=None,
             agent_failure_reason=None,
+            agent_no_action_reason=None,
             agent_reclaim_count=models.Incident.agent_reclaim_count + 1,
         )
     )

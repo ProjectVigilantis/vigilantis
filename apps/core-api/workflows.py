@@ -6385,6 +6385,7 @@ def record_agent_analysis(
             output.reviewed_risk_level if is_secops and keep_summary else None
         ),
         failure_reason=output.failure_reason,
+        no_action_reason=output.no_action_reason,
     ):
         raise ValueError(f"AI 호출 종료 전이 실패: {incident_id}")
     if not incidents_repo.update_incident_status(
@@ -6444,6 +6445,7 @@ def record_agent_analysis(
             incident_id, []
         ),
         failure_reason=output.failure_reason,
+        no_action_reason=output.no_action_reason,
     )
     db.commit()
     incident = incidents_repo.get_incident(db, incident_id)
@@ -6463,6 +6465,9 @@ def record_agent_analysis(
             ],
             "failure_reason": (
                 analysis.failure_reason.value if analysis.failure_reason is not None else None
+            ),
+            "no_action_reason": (
+                analysis.no_action_reason.value if analysis.no_action_reason is not None else None
             ),
         },
     )

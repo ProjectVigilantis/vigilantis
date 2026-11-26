@@ -554,6 +554,28 @@ def test_agent_finish_only_from_in_progress_and_terminal_only(db):
     assert refreshed.reviewed_risk_level == RiskLevel.LOW
 
 
+@pytest.mark.parametrize("terminal, failure, stored", [
+    (AgentInvocationStatus.NO_PROPOSAL, None, "NACL_TARGET_UNAVAILABLE"),
+    (AgentInvocationStatus.FAILED, "MODEL_REFUSAL", "NACL_TARGET_UNAVAILABLE"),
+    # 후보를 낸 분석에는 조치 없음 이유가 남지 않는다
+    (AgentInvocationStatus.SUCCEEDED, None, None),
+])
+def test_agent_finish_keeps_the_no_action_reason_only_for_closed_diagnoses(db, terminal, failure, stored):
+    from schemas.api.analysis import AnalysisFailureReason, AnalysisNoActionReason
+
+    incident = _secops_incident(db)
+    incidents_repo.claim_agent_invocation(db, incident.incident_id, started_at=NOW)
+    assert incidents_repo.finish_agent_invocation(
+        db, incident.incident_id, terminal,
+        summary_lines=None if terminal is AgentInvocationStatus.FAILED else ["a", "b", "c"],
+        failure_reason=None if failure is None else AnalysisFailureReason(failure),
+        no_action_reason=AnalysisNoActionReason.NACL_TARGET_UNAVAILABLE,
+    )
+    db.expire_all()
+    refreshed = incidents_repo.get_incident(db, incident.incident_id)
+    assert (refreshed.agent_failure_reason, refreshed.agent_no_action_reason) == (failure, stored)
+
+
 def test_reset_agent_invocation_recovers_claim(db):
     incident = _secops_incident(db)
     incidents_repo.claim_agent_invocation(db, incident.incident_id, started_at=NOW)

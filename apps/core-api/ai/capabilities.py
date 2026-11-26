@@ -45,13 +45,15 @@
 
 from __future__ import annotations
 
+import ipaddress
 import logging
 from typing import Mapping, Optional
 
 from schemas.agents import AgentExecutionContext, RunbookCapability
 from schemas.api.actions import ExecutionStatus
+from schemas.api.analysis import AnalysisNoActionReason
 from schemas.api.assets import AssetItem, AssetType, RelationType, Verdict
-from schemas.events import ThreatEventType
+from schemas.events import NormalizedThreatEvent, ThreatEventType
 from services.aws.executor import parse_arn
 from schemas.rightsizing_policy import rightsizing_target_type
 from schemas.runbook_parameters import RESOURCE_ID_PARAM
@@ -159,6 +161,24 @@ def secops_action_targets(asset: AssetItem) -> dict[str, list[str]]:
     return {RunbookId.RUNBOOK_NACL_ADD_DENY.value: sorted(set(targets))}
 
 
+def secops_no_action_reason(
+    *, event: NormalizedThreatEvent, asset: AssetItem | None,
+) -> AnalysisNoActionReason | None:
+    """접수 사실(THREAT·접수 사본)만으로 자동 조치를 낼 수 없는 이유. None이면 메뉴를 만든다.
+
+    이유는 하나다 — 위협 유형 → 출발지 형식 → NACL 대상 순으로 앞선 것이 정한다. 사본이 대상을 확보하지
+    못했으면(asset None) NACL 대상을 정할 근거가 없다. 최신 Inventory로 채우지 않는다. 출발지 값이 주소가
+    아니면 손상된 입력이라 ValueError를 그대로 올린다(호출부가 입력 불가로 닫는다).
+    """
+    if event.event_type is not ThreatEventType.SSH_BRUTE_FORCE:
+        return AnalysisNoActionReason.NO_ACTION_AVAILABLE
+    if ipaddress.ip_address(event.payload.source_ip).version != 4:
+        return AnalysisNoActionReason.SOURCE_ADDRESS_UNSUPPORTED
+    if asset is None or len(secops_action_targets(asset)[RunbookId.RUNBOOK_NACL_ADD_DENY.value]) != 1:
+        return AnalysisNoActionReason.NACL_TARGET_UNAVAILABLE
+    return None
+
+
 def build_secops_capabilities(
     *, asset: AssetItem, event_type: ThreatEventType,
     prior_isolation: AgentExecutionContext | None = None,
@@ -170,8 +190,8 @@ def build_secops_capabilities(
     (workflows.resolve_isolation_parameters). 선차단·자동 격리는 자동 발동 경로의 몫이다.
     OPEN_IP의 SG를 NACL 또는 미부착 삭제 대상으로 추측하지 않는다.
     직접 PROTECTED_BY NACL이 정확히 하나일 때만 낸다. 실행 계획은 코드가 조립하므로(ai/agent.py
-    assemble_plan, #583 2단계) 대상이 둘 이상이면 1:1로 고를 수 없다 — IPv6 출발지(#434)처럼
-    과금 호출 전에 닫는다. 빈 메뉴의 처분은 Dispatcher가 소유한다.
+    assemble_plan, #583 2단계) 대상이 둘 이상이면 1:1로 고를 수 없다. 빈 메뉴의 처분은 Dispatcher가
+    소유한다 — 그 이유(secops_no_action_reason)와 함께 진단 전용 입력으로 넘긴다.
     """
     runbook = RunbookId.RUNBOOK_NACL_ADD_DENY
     if (event_type is not ThreatEventType.SSH_BRUTE_FORCE

@@ -9,11 +9,16 @@ import logging
 import pytest
 
 from ai.agent import (
-    SECOPS_MODEL_CALLS, SecOpsEvidenceDecisionOutput, run_secops_graph,
+    SECOPS_MODEL_CALLS, SecOpsDiagnosisOutput, SecOpsEvidenceDecisionOutput, run_secops_graph,
 )
 from ai.capabilities import build_secops_capabilities
 from ai.claude_client import _schema_for
-from ai.model_client import FakeAIModelClient
+from ai.model_client import (
+    AIModelRejectedError,
+    AIModelUnavailableError,
+    FailureKind,
+    FakeAIModelClient,
+)
 from logging_config import JsonLineFormatter
 from schemas.agents import SecOpsGraphInput
 from schemas.incidents import AgentInvocationStatus
@@ -267,6 +272,177 @@ def test_secops_output_rejects_a_rule_number_not_selected_by_the_server(caplog):
     assert checked.candidates == []
     assert [r.reason_code for r in caplog.records
             if r.getMessage() == "agent_output_contract_violation"] == ["SERVER_VALUE_MISMATCH"]
+
+
+# ------------------------------------------------------------------------------
+# 진단 전용 — 서버가 접수 사실로 빈 메뉴를 확정한 입력
+# ------------------------------------------------------------------------------
+
+GUARDDUTY_FINDING = "arn:aws:guardduty:ap-northeast-2:123456789012:detector/d-1/finding/f-1"
+
+
+def guardduty_diagnosis_input():
+    """대상을 확보하지 못한 GuardDuty 탐지 — 대상은 탐지 ARN이고 자산 사본은 없다."""
+    data = graph_input().model_dump(mode="json")
+    data.update(asset_context=None, capabilities=[], no_action_reason="NO_ACTION_AVAILABLE")
+    data["evidences"] = [{"evidence_id": "ev-1", "evidence_type": "THREAT", "content": {
+        "event": {
+            "threat_event_id": "threat-1", "source_event_id": "f-1",
+            "event_type": "GUARDDUTY_FINDING", "target_arn": GUARDDUTY_FINDING,
+            "occurred_at": "2026-09-10T23:00:00Z", "collected_at": "2026-09-10T23:00:01Z",
+            "deduplication_key": "guardduty:f-1", "payload": {
+                "finding_id": "f-1", "finding_type": "Recon:IAMUser/MaliciousIPCaller",
+                "severity": 5.0, "resource_type": "AccessKey", "region": "ap-northeast-2",
+                "finding_region": "ap-northeast-2", "first_seen_at": "2026-09-10T22:00:00Z",
+                "last_seen_at": "2026-09-10T23:00:00Z",
+            },
+        },
+        "context": {"captured_at": "2026-09-10T23:00:02Z", "target_status": "not_collected"},
+    }}]
+    data["initial_risk"].update(response_mode="AGENT_WAIT", initial_risk_level="MEDIUM",
+                                reason_codes=["RISK_GUARDDUTY_FINDING"])
+    return SecOpsGraphInput.model_validate(data)
+
+
+def ssh_diagnosis_input(reason, **over):
+    """조치 메뉴를 만들 수 없는 SSH 입력 — 서버가 확정한 이유와 빈 메뉴를 싣는다."""
+    data = graph_input(**over).model_dump(mode="json")
+    data.update(capabilities=[], no_action_reason=reason)
+    return SecOpsGraphInput.model_validate(data)
+
+
+def diagnosed():
+    return SecOpsDiagnosisOutput(
+        observation="2026-09-10 23:00 UTC에 위협이 관측됐다",
+        diagnosis="서버 초기 판정은 중간이며 관측만으로 침해를 확정할 수 없다",
+        rationale="자동 조치가 제공되지 않으므로 관제자가 출발지와 대상 기록을 확인한다",
+    )
+
+
+DIAGNOSIS_INPUTS = {
+    "guardduty_uncaptured": (guardduty_diagnosis_input, "NO_ACTION_AVAILABLE"),
+    "ssh_ipv6": (lambda: ssh_diagnosis_input("SOURCE_ADDRESS_UNSUPPORTED", source_ip="2001:db8::10"),
+                 "SOURCE_ADDRESS_UNSUPPORTED"),
+    "ssh_no_nacl": (lambda: ssh_diagnosis_input("NACL_TARGET_UNAVAILABLE", nacls=()),
+                    "NACL_TARGET_UNAVAILABLE"),
+    "ssh_two_nacls": (lambda: ssh_diagnosis_input(
+        "NACL_TARGET_UNAVAILABLE", nacls=(NACL, NACL.replace("acl-0abc", "acl-0def"))),
+        "NACL_TARGET_UNAVAILABLE"),
+}
+
+
+@pytest.mark.parametrize("case", sorted(DIAGNOSIS_INPUTS))
+def test_empty_menu_is_one_diagnosis_call_without_an_action_choice(case):
+    """빈 메뉴는 결정 칸 없는 진단 호출 1회 → NO_PROPOSAL + 서버 이유. 실행 계획·NACL 값은 열리지 않는다."""
+    build, reason = DIAGNOSIS_INPUTS[case]
+    data = build()
+    client = FakeAIModelClient([diagnosed()])
+    output = run_secops_graph(data, client=client, nacl_rule_numbers={})
+    assert output.invocation_status is AgentInvocationStatus.NO_PROPOSAL
+    assert output.no_action_reason.value == reason
+    assert output.summary_lines == [line for line in diagnosed().model_dump().values()]
+    assert output.candidates == [] and output.reviewed_risk_level is None
+    assert len(client.sent) == SECOPS_MODEL_CALLS == 1
+
+    request = client.sent[0]
+    actionable = FakeAIModelClient([decided([])])
+    run_secops_graph(graph_input(), client=actionable, nacl_rule_numbers={NACL: 1})
+    assert request["system_prompt"] != actionable.sent[0]["system_prompt"]
+    payload = request["user_payload"]
+    # 고를 메뉴가 없고, 서버 이유는 코드 식별자가 아니라 뜻으로 간다
+    assert "available_actions" not in payload and "decision" not in json.dumps(payload)
+    assert reason not in json.dumps(payload, ensure_ascii=False)
+    assert payload["no_action_basis"]
+    assert "RUNBOOK_" not in json.dumps(payload, ensure_ascii=False)
+    assert payload["asset"] == (None if data.asset_context is None
+                                else data.asset_context.model_dump(mode="json"))
+    assert payload["evidences"][0]["content"]["event"] == (
+        data.evidences[0].content.event.model_dump(mode="json"))
+
+
+def test_diagnosis_response_schema_is_the_three_evidence_lines_only():
+    order = ["observation", "diagnosis", "rationale"]
+    assert list(SecOpsDiagnosisOutput.model_json_schema()["properties"]) == order
+    assert list(_schema_for(SecOpsDiagnosisOutput)["properties"]) == order
+
+
+def test_uncaptured_target_is_sent_as_missing_not_as_an_invented_asset():
+    data = guardduty_diagnosis_input()
+    client = FakeAIModelClient([diagnosed()])
+    run_secops_graph(data, client=client, nacl_rule_numbers={})
+    payload = client.sent[0]["user_payload"]
+    assert payload["asset"] is None
+    context = payload["evidences"][0]["content"]["context"]
+    assert context["target_status"] == "not_collected"
+    assert context["target_collection_run_id"] is None
+    assert payload["evidences"][0]["content"]["event"]["target_arn"] == GUARDDUTY_FINDING
+
+
+class _RaisingClient:
+    def __init__(self, exc):
+        self.exc = exc
+        self.calls = 0
+
+    def complete(self, request, response_model):
+        self.calls += 1
+        raise self.exc
+
+
+@pytest.mark.parametrize("exc, reason", [
+    (AIModelRejectedError("거절", kind=FailureKind.REFUSAL), "MODEL_REFUSAL"),
+    # 같은 예외 클래스라도 인증·요청 거절은 실제 모델 거절이 아니다
+    (AIModelRejectedError("인증 실패", kind=FailureKind.REQUEST_REJECTED), "MODEL_REJECTED"),
+    (AIModelRejectedError("분류 없음"), "MODEL_REJECTED"),
+    (AIModelUnavailableError("일시 오류", kind=FailureKind.SERVER_ERROR), "MODEL_UNAVAILABLE"),
+])
+def test_diagnosis_failure_keeps_its_real_reason_and_the_server_no_action_reason(exc, reason, caplog):
+    client = _RaisingClient(exc)
+    with caplog.at_level(logging.WARNING, logger="vigilantis.ai.agent"):
+        output = run_secops_graph(guardduty_diagnosis_input(), client=client, nacl_rule_numbers={})
+    assert output.invocation_status is AgentInvocationStatus.FAILED
+    assert output.failure_reason.value == reason
+    assert output.no_action_reason.value == "NO_ACTION_AVAILABLE"
+    assert output.summary_lines == [] and output.candidates == []
+    assert client.calls == 1
+    record = _failure_log(caplog)
+    assert (record.failed_step, record.reason_code) == ("summarize_evidence", reason)
+
+
+def test_actionable_path_refusal_keeps_the_compatible_reason():
+    client = _RaisingClient(AIModelRejectedError("거절", kind=FailureKind.REFUSAL))
+    output = run_secops_graph(graph_input(), client=client, nacl_rule_numbers={NACL: 1})
+    assert output.failure_reason.value == "MODEL_REJECTED"
+    assert output.no_action_reason is None
+
+
+def test_diagnosis_lines_that_break_the_output_contract_fail_with_the_server_reason():
+    data = ssh_diagnosis_input("SOURCE_ADDRESS_UNSUPPORTED", source_ip="2001:db8::10")
+    client = FakeAIModelClient([SecOpsDiagnosisOutput(observation="", diagnosis="d", rationale="r")])
+    output = run_secops_graph(data, client=client, nacl_rule_numbers={})
+    assert output.invocation_status is AgentInvocationStatus.FAILED
+    assert output.failure_reason.value == "OUTPUT_CONTRACT_VIOLATION"
+    assert output.no_action_reason.value == "SOURCE_ADDRESS_UNSUPPORTED"
+
+
+def test_workflow_check_holds_the_output_to_the_server_no_action_reason(caplog):
+    from agent_dispatcher import verify_graph_output
+
+    data = guardduty_diagnosis_input()
+    output = run_secops_graph(data, client=FakeAIModelClient([diagnosed()]), nacl_rule_numbers={})
+    assert verify_graph_output(data, output, data.incident_id) == output
+    forged = output.model_copy(update={"no_action_reason": None})
+    with caplog.at_level(logging.WARNING, logger="vigilantis.agent_dispatcher"):
+        checked = verify_graph_output(data, forged, data.incident_id)
+    assert checked.invocation_status is AgentInvocationStatus.FAILED
+    assert checked.failure_reason.value == "SERVER_VALUE_MISMATCH"
+    assert checked.no_action_reason.value == "NO_ACTION_AVAILABLE"
+    # 조치 경로 출력에 조치 없음 이유가 붙어 와도 서버 입력과 달라 거절된다
+    actionable = graph_input()
+    stray = run_secops_graph(actionable, client=FakeAIModelClient([decided([])]),
+                             nacl_rule_numbers={NACL: 1}).model_copy(
+        update={"no_action_reason": data.no_action_reason})
+    assert verify_graph_output(actionable, stray, actionable.incident_id).failure_reason.value == (
+        "SERVER_VALUE_MISMATCH")
 
 
 def test_capability_menu_requires_ssh_and_direct_nacl_relation():
