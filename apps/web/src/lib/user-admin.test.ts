@@ -12,6 +12,7 @@ import {
   INVITE_STATE_CONFLICT_PLATFORM,
   INVITE_TENANT_NOT_FOUND,
   INVITE_UNCERTAIN,
+  PERMISSIONS_STATE_CONFLICT,
   TENANT_ID_INVALID,
   TENANT_ID_REQUIRED,
   TENANT_NOT_ACTIVE,
@@ -26,13 +27,18 @@ import {
   staffAdminErrorMessage,
   formatUserTime,
   inviteRequestFor,
+  needsEmptyPermissionConfirm,
+  orderPermissions,
+  permissionsLabel,
+  samePermissions,
+  togglePermission,
   userAdminErrorMessage,
   type InviteForm,
   type UserAdminAction,
 } from './user-admin.ts';
 import type { UserEventItem } from '../types/api.ts';
 
-const ACTIONS: UserAdminAction[] = ['invite', 'resend', 'role', 'status', 'revoke'];
+const ACTIONS: UserAdminAction[] = ['invite', 'resend', 'role', 'permissions', 'status', 'revoke'];
 
 test('403은 "관리할 수 있는 계정만" 문구다 — 조치 화면의 조회 전용 문구가 아니다', () => {
   for (const action of ACTIONS) {
@@ -289,4 +295,72 @@ test('직원 관리의 그 밖의 실패는 사용자 관리 문구와 같다(�
   assert.equal(staffAdminErrorMessage('invite', null), INVITE_UNCERTAIN);
   assert.equal(staffAdminErrorMessage('resend', 'INTERNAL_ERROR'), INVITE_UNCERTAIN);
   assert.equal(staffAdminErrorMessage('role', 'USER_NOT_FOUND'), userAdminErrorMessage('role', 'USER_NOT_FOUND'));
+});
+
+// ── 기능별 권한(#572 5번): 서버 계약 packages/schemas/api/users.py `UserPermissionsRequest` · `UserInviteRequest` ──
+
+test('기능 권한은 서버 열거 순서로 정렬하고 중복을 지운다', () => {
+  assert.deepEqual(orderPermissions(['CREATE_INQUIRY', 'VIEW', 'VIEW']), ['VIEW', 'CREATE_INQUIRY']);
+  assert.deepEqual(orderPermissions([]), []);
+});
+
+test('실행 · 종료를 켜면 VIEW도 켜고, VIEW를 끄면 실행 · 종료도 끈다(서버 422를 미리 피한다)', () => {
+  assert.deepEqual(togglePermission([], 'EXECUTE_ACTION', true), ['VIEW', 'EXECUTE_ACTION']);
+  assert.deepEqual(togglePermission([], 'RESOLVE_INCIDENT', true), ['VIEW', 'RESOLVE_INCIDENT']);
+  assert.deepEqual(togglePermission([], 'CREATE_INQUIRY', true), ['CREATE_INQUIRY']);
+  assert.deepEqual(
+    togglePermission(['VIEW', 'EXECUTE_ACTION', 'RESOLVE_INCIDENT', 'CREATE_INQUIRY'], 'VIEW', false),
+    ['CREATE_INQUIRY'],
+  );
+  // 실행만 거두면 VIEW는 남는다.
+  assert.deepEqual(togglePermission(['VIEW', 'EXECUTE_ACTION'], 'EXECUTE_ACTION', false), ['VIEW']);
+});
+
+test('같은 목록이면 저장을 막는다(서버 409). 순서는 보지 않는다', () => {
+  assert.equal(samePermissions(['CREATE_INQUIRY', 'VIEW'], ['VIEW', 'CREATE_INQUIRY']), true);
+  assert.equal(samePermissions([], []), true);
+  assert.equal(samePermissions(['VIEW'], ['VIEW', 'EXECUTE_ACTION']), false);
+});
+
+test('목록 칸은 기능 권한 이름을 잇고, 없으면 없다고 쓴다', () => {
+  assert.equal(permissionsLabel(['EXECUTE_ACTION', 'VIEW']), '관제 · 로그 조회, 조치 실행');
+  assert.equal(permissionsLabel([]), '기능 권한 없음');
+});
+
+test('권한 없는 OPERATOR 초대만 확인을 한 번 더 받는다', () => {
+  assert.equal(needsEmptyPermissionConfirm('OPERATOR', []), true);
+  assert.equal(needsEmptyPermissionConfirm('OPERATOR', ['VIEW']), false);
+  assert.equal(needsEmptyPermissionConfirm('VIEWER', []), false);
+  assert.equal(needsEmptyPermissionConfirm('ADMIN', []), false);
+});
+
+test('기능 권한 409는 역할 · 권한이 바뀌었다고 말한다. 초대 · 마지막 관리자 문구가 아니다', () => {
+  assert.equal(userAdminErrorMessage('permissions', 'USER_STATE_CONFLICT'), PERMISSIONS_STATE_CONFLICT);
+  assert.doesNotMatch(PERMISSIONS_STATE_CONFLICT, /마지막 직원 관리 권한자|초대/);
+});
+
+test('초대 본문: OPERATOR만 기능 권한을 싣고(정렬), 빈 목록과 다른 역할은 싣지 않는다', () => {
+  assert.deepEqual(inviteRequestFor(TENANT, form({ permissions: ['EXECUTE_ACTION', 'VIEW'] })), {
+    ok: true,
+    request: { email: ' a@b.c ', role: 'OPERATOR', recover_existing: false, permissions: ['VIEW', 'EXECUTE_ACTION'] },
+  });
+  assert.deepEqual(inviteRequestFor(TENANT, form({ permissions: [] })), {
+    ok: true,
+    request: { email: ' a@b.c ', role: 'OPERATOR', recover_existing: false },
+  });
+  // 역할을 바꾼 뒤 남은 선택은 버린다(서버는 OPERATOR 밖의 permissions를 422로 거절한다).
+  assert.deepEqual(inviteRequestFor(TENANT, form({ role: 'VIEWER', permissions: ['VIEW'] })), {
+    ok: true,
+    request: { email: ' a@b.c ', role: 'VIEWER', recover_existing: false },
+  });
+  assert.deepEqual(inviteRequestFor(CENTRAL, form({ tenantId: TENANT_UUID, permissions: ['CREATE_INQUIRY'] })), {
+    ok: true,
+    request: {
+      email: ' a@b.c ',
+      role: 'OPERATOR',
+      recover_existing: false,
+      permissions: ['CREATE_INQUIRY'],
+      tenant_id: TENANT_UUID,
+    },
+  });
 });

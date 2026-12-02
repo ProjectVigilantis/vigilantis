@@ -8,6 +8,7 @@ import {
   ApiError,
   approveSignupRequest,
   cancelMyRenewal,
+  changeUserPermissions,
   changeUserRole,
   changeUserStatus,
   confirmPasswordReset,
@@ -149,6 +150,7 @@ test('사용자 관리 조치의 경로 · 메서드 · 본문', async (t) => {
   const sent = stubFetch(t, noContent);
   await resendInvite('u/1');
   await changeUserRole('u/1', 'OPERATOR');
+  await changeUserPermissions('u/1', ['VIEW', 'EXECUTE_ACTION']);
   await changeUserStatus('u/1', 'DISABLED');
   await revokeUserSessions('u/1');
   const path = (s: Sent) => new URL(s.url).pathname + new URL(s.url).search;
@@ -157,6 +159,7 @@ test('사용자 관리 조치의 경로 · 메서드 · 본문', async (t) => {
     [
       ['POST', '/api/v1/users/u%2F1/invite/resend', {}],
       ['PUT', '/api/v1/users/u%2F1/role', { role: 'OPERATOR' }],
+      ['PUT', '/api/v1/users/u%2F1/permissions', { permissions: ['VIEW', 'EXECUTE_ACTION'] }],
       ['PUT', '/api/v1/users/u%2F1/status', { status: 'DISABLED' }],
       ['POST', '/api/v1/users/u%2F1/sessions/revoke', {}],
     ],

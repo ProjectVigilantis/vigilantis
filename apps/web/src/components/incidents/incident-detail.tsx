@@ -13,7 +13,8 @@ import { useEffect, useRef, useState } from 'react';
 import { TIP_ANCHOR, TipBox } from '@/components/admin-dashboard/chart-parts';
 import {
   useEvidenceExportBlockedReason,
-  useOperateBlockedReason,
+  useExecuteBlockedReason,
+  useResolveBlockedReason,
 } from '@/components/auth/session-provider';
 import { CandidateRecommendation } from '@/components/incidents/candidate-recommendation';
 import { CloseIncidentDialog } from '@/components/incidents/close-incident-dialog';
@@ -57,6 +58,7 @@ import {
 import { closureAction, closureBlockedReason, RESOLUTION_LABELS } from '@/lib/incident-closure';
 import { proposalButtons } from '@/lib/proposal-buttons';
 import { USAGE_GUIDE_PATH } from '@/lib/return-to';
+import { joinBlockedReasons } from '@/lib/roles';
 import { RUNBOOK_LABELS, incidentTitle } from '@/lib/enum-labels';
 import { formatUsd, savingsBreakdown, type SavingsBreakdown } from '@/lib/savings';
 import { cn, formatKst } from '@/lib/utils';
@@ -631,6 +633,7 @@ function ProposalActions({
   assets,
   locked,
   roleBlocked,
+  resolveBlocked,
   onExecute,
   onCloseIncident,
 }: {
@@ -640,12 +643,15 @@ function ProposalActions({
   locked: boolean;
   /** 역할이 조치를 막는 이유(조회 전용 · 역할 미확인). null이면 누를 수 있다(#492 PR 2). */
   roleBlocked: string | null;
+  /** 종료 버튼을 막는 이유(`RESOLVE_INCIDENT`, #572 5번). 실행과 따로 받는다. */
+  resolveBlocked: string | null;
   onExecute: (candidates: ActionCandidate[]) => void;
   onCloseIncident: () => void;
 }) {
   if (incident.recommendations.length === 0) return null;
 
   const { approveLabel } = proposalButtons(incident);
+  const blockedNote = joinBlockedReasons(roleBlocked, resolveBlocked);
 
   return (
     <div className="flex flex-wrap items-center gap-3">
@@ -666,12 +672,12 @@ function ProposalActions({
         {approveLabel}
       </Button>
       <Button type="button" variant="outline" onClick={onCloseIncident}
-        disabled={locked || roleBlocked !== null || closureBlockedReason(incident) !== null}
+        disabled={locked || resolveBlocked !== null || closureBlockedReason(incident) !== null}
         title={closureBlockedReason(incident) ?? undefined}>
         {closureAction(incident).label}
       </Button>
-      {roleBlocked !== null ? (
-        <span className="text-muted-foreground text-xs">{roleBlocked}</span>
+      {blockedNote !== null ? (
+        <span className="text-muted-foreground text-xs">{blockedNote}</span>
       ) : locked ? (
         <span className="text-muted-foreground text-xs">
           진행 중인 실행이 있어 새 실행을 받지 않습니다.
@@ -705,7 +711,8 @@ export function IncidentDetail({
 }) {
   const router = useRouter();
   /** 조회 전용(VIEWER) · 역할 미확인이면 실행 · 복구 · 종료 버튼을 막는다. 화면 편의이고 실제 차단은 서버 403이다. */
-  const roleBlocked = useOperateBlockedReason();
+  const executeBlocked = useExecuteBlockedReason();
+  const resolveBlocked = useResolveBlockedReason();
   // 조인은 목록에서 찾는 것뿐이라 props에서만 파생한다(하이드레이션 안전). 시연 규모(자산 약 22건)에서
   // Map을 세울 이유가 없다 — 후보는 많아야 몇 건이다.
   const subject = assets.find((a) => a.arn === incident.subject_arn) ?? null;
@@ -949,7 +956,7 @@ export function IncidentDetail({
         incident={incident}
         audit={audit}
         locked={locked}
-        roleBlocked={roleBlocked}
+        roleBlocked={executeBlocked}
         onRecover={openRecovery}
       />
 
@@ -1009,8 +1016,8 @@ export function IncidentDetail({
         )}
       </Section>
 
-      <ProposalActions incident={incident} assets={assets} locked={locked} roleBlocked={roleBlocked}
-        onExecute={openAction} onCloseIncident={() => setClosing(true)} />
+      <ProposalActions incident={incident} assets={assets} locked={locked} roleBlocked={executeBlocked}
+        resolveBlocked={resolveBlocked} onExecute={openAction} onCloseIncident={() => setClosing(true)} />
 
       {incident.recommendations.length === 0 ? (
       <Section title={incident.status === 'RESOLVED' ? '종료 기록' : '인시던트 종료'}>
@@ -1032,12 +1039,12 @@ export function IncidentDetail({
         ) : (
           <div className="flex flex-col items-start gap-2">
             <p className="text-muted-foreground text-sm">
-              {roleBlocked ?? closureBlockedReason(incident) ?? (locked
+              {resolveBlocked ?? closureBlockedReason(incident) ?? (locked
                 ? '진행 중인 실행이 끝난 뒤 종료할 수 있습니다.'
                 : '현재 차단·설정을 변경하지 않고 종료합니다.')}
             </p>
             <Button type="button" variant="outline"
-              disabled={locked || roleBlocked !== null || closureBlockedReason(incident) !== null}
+              disabled={locked || resolveBlocked !== null || closureBlockedReason(incident) !== null}
               onClick={() => setClosing(true)}>
               {closureAction(incident).label}
             </Button>

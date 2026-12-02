@@ -10,6 +10,7 @@ import type {
   ErrorResponse,
   ExecuteActionRequest,
   ExecuteActionResponse,
+  FeaturePermission,
   GroupCreateRequest,
   GroupItem,
   GroupsResponse,
@@ -60,6 +61,7 @@ import type {
   UserEventsResponse,
   UserInviteRequest,
   UserListItem,
+  UserPermissionsRequest,
   UserRole,
   UsersResponse,
   UserStatus,
@@ -577,6 +579,15 @@ export async function resendInvite(userId: string): Promise<void> {
 
 export async function changeUserRole(userId: string, role: UserRole): Promise<void> {
   await sendJson<null>('PUT', userPath(userId, '/role'), { role });
+}
+
+/**
+ * OPERATOR 기능별 권한 전체 교체(204, #572 5번). 빈 목록은 전부 회수다. 대상이 OPERATOR가 아니거나 지금과 같은 목록이면
+ * 409 `USER_STATE_CONFLICT`, VIEW 없이 실행 · 종료를 넣으면 422다.
+ */
+export async function changeUserPermissions(userId: string, permissions: FeaturePermission[]): Promise<void> {
+  const body: UserPermissionsRequest = { permissions };
+  await sendJson<null>('PUT', userPath(userId, '/permissions'), body);
 }
 
 export async function changeUserStatus(userId: string, status: UserStatus): Promise<void> {

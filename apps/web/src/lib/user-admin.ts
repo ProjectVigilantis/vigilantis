@@ -3,6 +3,7 @@
 import { canAccessTenant, hasCustomerScope, type PlatformSubject } from './roles.ts';
 import type {
   ErrorCode,
+  FeaturePermission,
   PlatformRole,
   UserEventAction,
   UserEventItem,
@@ -39,6 +40,73 @@ export const EVENT_LABELS: Record<UserEventAction, string> = {
   PERMISSIONS_CHANGED: '기능 권한 변경',
   GROUP_ASSIGNMENTS_CHANGED: '담당 그룹 배정 변경',
 };
+
+/* ─────────────────────────── 기능별 권한(#572 5번) ─────────────────────────── */
+
+/** 서버 열거 선언 순서. 저장 · 응답 · 이력이 이 순서다. */
+export const FEATURE_PERMISSIONS: readonly FeaturePermission[] = [
+  'VIEW',
+  'EXECUTE_ACTION',
+  'RESOLVE_INCIDENT',
+  'CREATE_INQUIRY',
+];
+
+/** VIEW는 고객사 계정의 관제 · 로그 메뉴를 여는 값이다(lib/home-path.ts). 서버는 조회 API를 막지 않는다. */
+export const PERMISSION_LABELS: Record<FeaturePermission, string> = {
+  VIEW: '관제 · 로그 조회',
+  EXECUTE_ACTION: '조치 실행',
+  RESOLVE_INCIDENT: '인시던트 종료',
+  CREATE_INQUIRY: '문의 등록',
+};
+
+/** VIEW와 함께만 줄 수 있는 권한(서버 `VIEW_DEPENDENT_PERMISSIONS`, 어기면 422). */
+const VIEW_DEPENDENT: ReadonlySet<FeaturePermission> = new Set<FeaturePermission>(['EXECUTE_ACTION', 'RESOLVE_INCIDENT']);
+
+export const PERMISSIONS_VIEW_RULE = '조치 실행 · 인시던트 종료는 관제 · 로그 조회와 함께 줍니다.';
+/** OPERATOR를 권한 없이 초대할 때의 확인 문구. 서버 기본값이 "선택 없음"이라 화면이 한 번 더 확인한다. */
+export const INVITE_WITHOUT_PERMISSIONS =
+  '기능 권한 없이 초대합니다. 권한을 받기 전까지 이 계정은 대시보드만 볼 수 있습니다.';
+
+/** 중복을 지우고 서버 순서로 정렬한다. */
+export function orderPermissions(list: Iterable<FeaturePermission>): FeaturePermission[] {
+  const set = new Set(list);
+  return FEATURE_PERMISSIONS.filter((p) => set.has(p));
+}
+
+/** 체크 하나를 바꾼 뒤의 목록. 실행 · 종료를 켜면 VIEW도 켜고, VIEW를 끄면 실행 · 종료도 끈다(서버 422를 피한다). */
+export function togglePermission(
+  current: readonly FeaturePermission[],
+  feature: FeaturePermission,
+  on: boolean,
+): FeaturePermission[] {
+  const next = new Set(current);
+  if (on) {
+    next.add(feature);
+    if (VIEW_DEPENDENT.has(feature)) next.add('VIEW');
+  } else {
+    next.delete(feature);
+    if (feature === 'VIEW') for (const dependent of VIEW_DEPENDENT) next.delete(dependent);
+  }
+  return orderPermissions(next);
+}
+
+/** 순서와 무관하게 같은 목록인가. 같으면 서버가 409라 저장을 막는다. */
+export function samePermissions(a: readonly FeaturePermission[], b: readonly FeaturePermission[]): boolean {
+  const left = orderPermissions(a);
+  const right = orderPermissions(b);
+  return left.length === right.length && left.every((p, i) => p === right[i]);
+}
+
+/** 목록 칸의 한 줄 표기. */
+export function permissionsLabel(list: readonly FeaturePermission[]): string {
+  const ordered = orderPermissions(list);
+  return ordered.length === 0 ? '기능 권한 없음' : ordered.map((p) => PERMISSION_LABELS[p]).join(', ');
+}
+
+/** 권한 없이 초대하는 OPERATOR인가. 이때만 초대 창이 확인을 한 번 더 받는다. */
+export function needsEmptyPermissionConfirm(role: UserRole, permissions: readonly FeaturePermission[]): boolean {
+  return role === 'OPERATOR' && permissions.length === 0;
+}
 
 const KST_OFFSET_MS = 9 * 60 * 60_000;
 const pad2 = (n: number) => String(n).padStart(2, '0');
@@ -92,7 +160,7 @@ export function eventSummary(event: UserEventItem): string {
   }
 }
 
-export type UserAdminAction = 'invite' | 'resend' | 'role' | 'status' | 'revoke';
+export type UserAdminAction = 'invite' | 'resend' | 'role' | 'permissions' | 'status' | 'revoke';
 
 /**
  * 사용자 관리 403 — 조치 화면의 "조회 전용 계정" 문구와 다르다. 중앙 관리자, 담당 고객이 배정된 고객 담당자,
@@ -129,6 +197,9 @@ export const canChangeRow = (rowUserId: string, actorUserId: string | null) =>
 export const INVITE_TENANT_NOT_FOUND = '입력한 고객사 ID의 고객사를 찾을 수 없습니다. 고객사 ID를 확인해 주세요.';
 export const TENANT_NOT_ACTIVE = '활성 상태인 고객사의 직원만 초대하거나 초대 메일을 다시 보낼 수 있습니다.';
 export const TENANT_SUSPENDED_BLOCKED = '정지된 고객사의 계정이라 지금은 계정을 변경할 수 없습니다.';
+/** 기능 권한 409. 대상이 OPERATOR가 아니게 됐거나 같은 목록이다(화면은 같은 목록 저장을 막는다). */
+export const PERMISSIONS_STATE_CONFLICT =
+  '지금 상태에서는 기능 권한을 바꿀 수 없습니다. 그 사이 역할이나 권한이 바뀌었을 수 있습니다. 목록을 새로고침해 확인해 주세요.';
 
 const MESSAGES: Partial<Record<ErrorCode, string>> = {
   AUTH_FORBIDDEN: USER_ADMIN_FORBIDDEN,
@@ -165,6 +236,7 @@ export function userAdminErrorMessage(
   // 초대의 고객 404는 플랫폼 운영자가 입력한 고객 ID가 없다는 뜻이다.
   if (action === 'invite' && code === 'TENANT_NOT_FOUND') return INVITE_TENANT_NOT_FOUND;
   if (action === 'invite' && code === 'USER_STATE_CONFLICT') return INVITE_STATE_CONFLICT;
+  if (action === 'permissions' && code === 'USER_STATE_CONFLICT') return PERMISSIONS_STATE_CONFLICT;
   const known = code === null ? undefined : MESSAGES[code];
   if (known) return known;
   return action === 'invite' || action === 'resend' ? INVITE_UNCERTAIN : UNCERTAIN;
@@ -211,6 +283,8 @@ export interface InviteForm {
   recoverExisting: boolean;
   /** 플랫폼 계정이 입력한 고객 ID. 고객사 ADMIN은 입력하지 않는다(무시한다). */
   tenantId: string;
+  /** OPERATOR에게 줄 기능 권한. 다른 역할이면 싣지 않는다(서버 422). */
+  permissions?: readonly FeaturePermission[];
 }
 
 export type InviteRequestResult = { ok: true; request: UserInviteRequest } | { ok: false; error: string };
@@ -224,7 +298,14 @@ export type InviteRequestResult = { ok: true; request: UserInviteRequest } | { o
  * 계정 종류는 입력이 아니다. 이메일은 다듬지 않고 그대로 보내고(서버가 형식을 판정), 고객 ID만 앞뒤 공백을 지운다.
  */
 export function inviteRequestFor(inviter: PlatformSubject, form: InviteForm): InviteRequestResult {
-  const request: UserInviteRequest = { email: form.email, role: form.role, recover_existing: false };
+  const permissions = form.role === 'OPERATOR' ? orderPermissions(form.permissions ?? []) : [];
+  const request: UserInviteRequest = {
+    email: form.email,
+    role: form.role,
+    recover_existing: false,
+    // 빈 목록은 생략과 같다(권한 없이 초대).
+    ...(permissions.length > 0 ? { permissions } : {}),
+  };
   if (inviter.account_type === 'TENANT') return { ok: true, request };
   const tenantId = form.tenantId.trim();
   if (tenantId === '') return { ok: false, error: TENANT_ID_REQUIRED };
