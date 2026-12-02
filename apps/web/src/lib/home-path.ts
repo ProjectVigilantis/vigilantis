@@ -16,7 +16,8 @@
 // 구독(`/subscription` · T-16 #528)은 고객사 자기 구독이라 고객사 중앙계정 · 고객사 직원계정 모두에 연다(쓰기는 서버가
 // 고객사 중앙계정만 받는다). 플랫폼 계정에는 자기 구독이 없다(서버 403). 첫 화면은 바꾸지 않는다.
 
-import { canManageUsers, hasCustomerScope, isCentralAdmin, isPlatform, type AccessSubject } from './roles.ts';
+import { PLATFORM_EVENTS_PATH } from './platform-events.ts';
+import { canManageUsers, canViewPlatformEvents, hasCustomerScope, isCentralAdmin, isPlatform, type AccessSubject } from './roles.ts';
 import { INQUIRIES_PATH, SIGNUP_REQUESTS_PATH } from './support.ts';
 
 /** 플랫폼 운영자의 첫 화면 — 관리자 대시보드. 고객사 계정의 `/`는 같은 경로에서 이용 제한을 본다(app/page.tsx). */
@@ -131,5 +132,7 @@ export function navPathsFor(user: AccessSubject | null): string[] {
     ...(isCentralAdmin(user) ? [SIGNUP_REQUESTS_PATH] : []),
     // 고객 문의함은 플랫폼 계정만. 고객사 계정은 사이드바 [문의하기]로 보내기만 한다.
     ...(isPlatform(user) ? [INQUIRIES_PATH] : []),
+    // 활동 로그(#589 E)는 서버가 등급만 본다. 담당 고객사가 없는 관리자 직원계정도 본인 행을 받는다.
+    ...(canViewPlatformEvents(user) ? [PLATFORM_EVENTS_PATH] : []),
   ];
 }

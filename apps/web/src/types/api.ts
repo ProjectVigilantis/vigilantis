@@ -1661,6 +1661,23 @@ export interface PlatformEventsResponse {
   next_cursor: string | null;
 }
 
+/** GET /platform-events 의 질의(위 머리 주석의 12개). 커서로 다음 쪽을 읽을 때는 나머지 값을 첫 쪽과 같게 둔다. */
+export interface PlatformEventsQuery {
+  since?: IsoDateTime;
+  until?: IsoDateTime;
+  category?: PlatformEventCategory;
+  action?: PlatformEventAction;
+  outcome?: PlatformEventOutcome;
+  actor_kind?: PlatformActorKind;
+  actor_user_id?: string;
+  tenant_id?: string;
+  target_type?: PlatformEventTargetType;
+  /** target_type 과 함께만 보낸다(없으면 422). */
+  target_id?: string;
+  cursor?: string;
+  limit?: number;
+}
+
 // ─────────────────────────────────────────────────────────────────────────────
 // 도입 신청 · 고객사 문의 · 관리자 알림(2026-10-29 FE 초안 → #552로 서버에 들어왔다). 원천은
 // packages/schemas/api/signup_requests.py · inquiries.py · notifications.py · support.py다. 화면: 로그인 창 회원가입(도입 신청),

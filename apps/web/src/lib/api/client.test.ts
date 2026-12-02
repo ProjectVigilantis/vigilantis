@@ -135,6 +135,33 @@ test('담당 그룹 없는 고객사 필터는 세션 전달을 유지하고 기
   assert.ok(sent.every((request) => request.headers.Cookie === '__Host-vg_session=test-session'));
 });
 
+test('활동 로그는 /platform-events를 부르고 준 질의만 싣는다(커서는 받은 그대로)', async (t) => {
+  const sent = stubFetch(t, () => new Response(JSON.stringify({ items: [], next_cursor: null }), { status: 200 }));
+  const api = createReadApi({ headers: { Cookie: '__Host-vg_session=test-session' } });
+  await api.getPlatformEvents();
+  await api.getPlatformEvents({
+    since: '2026-11-25T00:00:00.000Z',
+    action: 'AUTH_LOGIN',
+    target_type: 'USER',
+    target_id: 'u-1',
+    cursor: 'opaque+/=',
+    limit: 50,
+    outcome: undefined,
+  });
+  assert.match(sent[0].url, /\/api\/v1\/platform-events$/);
+  const url = new URL(sent[1].url);
+  assert.equal(url.pathname, '/api/v1/platform-events');
+  assert.deepEqual([...url.searchParams], [
+    ['since', '2026-11-25T00:00:00.000Z'],
+    ['action', 'AUTH_LOGIN'],
+    ['target_type', 'USER'],
+    ['target_id', 'u-1'],
+    ['cursor', 'opaque+/='],
+    ['limit', '50'],
+  ]);
+  assert.ok(sent.every((request) => request.headers.Cookie === '__Host-vg_session=test-session'));
+});
+
 test('플랫폼 상태는 서버 계약 경로 /platform/overview를 부르고 hours는 줄 때만 붙인다', async (t) => {
   const sent = stubFetch(t, () => new Response(JSON.stringify({}), { status: 200 }));
   const api = createReadApi({ headers: { Cookie: '__Host-vg_session=test-session' } });

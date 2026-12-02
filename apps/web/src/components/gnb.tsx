@@ -11,6 +11,7 @@ import {
   Building2,
   ClipboardList,
   CreditCard,
+  History,
   LayoutDashboard,
   LifeBuoy,
   ScrollText,
@@ -40,6 +41,7 @@ import {
   homePathFor,
   navPathsFor,
 } from '@/lib/home-path';
+import { PLATFORM_EVENTS_PATH } from '@/lib/platform-events';
 import { isPlatform, type AccessSubject } from '@/lib/roles';
 import { INQUIRIES_PATH, SIGNUP_REQUESTS_PATH } from '@/lib/support';
 import { cn } from '@/lib/utils';
@@ -73,6 +75,8 @@ const NAV: Readonly<Record<string, { label: string; icon: LucideIcon }>> = {
   [SIGNUP_REQUESTS_PATH]: { label: '도입 신청', icon: ClipboardList },
   [INQUIRIES_PATH]: { label: '고객사 문의', icon: LifeBuoy },
   [SUBSCRIPTION_PATH]: { label: '구독', icon: CreditCard },
+  // 플랫폼 활동 로그(#589 E). 고객사 계정의 [로그](조치 · 위협)와 다른 기록이다.
+  [PLATFORM_EVENTS_PATH]: { label: '활동 로그', icon: History },
 };
 
 /** 현재 계정(세션 Provider · #492). 확인 전 · 미로그인 · 조회 실패는 null이다(메뉴 · 업무 기능을 열지 않는다). */
