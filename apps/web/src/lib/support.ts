@@ -32,9 +32,23 @@ export function parsePage(value: unknown): number {
   return Number.isSafeInteger(page) && page >= 1 ? page : 1;
 }
 
-/** 목록의 한 쪽으로 가는 주소. 1쪽은 `?page=`를 적지 않는다. */
-export function supportPageHref(path: string, page: number): string {
-  return page <= 1 ? path : `${path}?page=${page}`;
+/** 한 쪽 건수로 고를 수 있는 값(#565 완료 조건). 첫 값이 기본이다. */
+export const SUPPORT_PAGE_SIZES = [SUPPORT_PAGE_SIZE, 50, 100] as const;
+export type SupportPageSize = (typeof SUPPORT_PAGE_SIZES)[number];
+
+/** 주소의 `?size=` 값. 고를 수 있는 값이 아니면 기본(20)이다. 서버 상한(100)을 넘는 값은 보내기 전에 거른다. */
+export function parsePageSize(value: unknown): SupportPageSize {
+  const raw = Array.isArray(value) ? value[0] : value;
+  return SUPPORT_PAGE_SIZES.find((size) => String(size) === raw) ?? SUPPORT_PAGE_SIZE;
+}
+
+/** 목록의 한 쪽으로 가는 주소. 1쪽과 기본 건수는 주소에 적지 않는다. */
+export function supportPageHref(path: string, page: number, size: number = SUPPORT_PAGE_SIZE): string {
+  const query = new URLSearchParams();
+  if (page > 1) query.set('page', String(page));
+  if (size !== SUPPORT_PAGE_SIZE) query.set('size', String(size));
+  const qs = query.toString();
+  return qs ? `${path}?${qs}` : path;
 }
 
 export const SIGNUP_STATUS_LABELS: Record<SignupRequestStatus, EnumLabel> = {
