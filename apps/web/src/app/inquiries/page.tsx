@@ -9,7 +9,7 @@ import { InquiriesView } from '@/components/support/inquiries-view';
 import { FocusMissing, NotYetServed, SupportPage, SupportPager } from '@/components/support/support-page';
 import { ApiError } from '@/lib/api/client';
 import { orError, serverApi } from '@/lib/api/server';
-import { INQUIRIES_PATH, notYetServed, parsePage, SUPPORT_PAGE_SIZE } from '@/lib/support';
+import { INQUIRIES_PATH, notYetServed, parsePage, parsePageSize } from '@/lib/support';
 
 export const metadata: Metadata = { title: '고객사 문의 · Vigilantis' };
 
@@ -18,9 +18,10 @@ export default async function InquiriesPage({ searchParams }: PageProps<'/inquir
   const params = await searchParams;
   const id = typeof params.id === 'string' ? params.id : null;
   const page = parsePage(params.page);
+  const size = parsePageSize(params.size);
   const { getInquiries } = await serverApi();
   // 401 → 로그인 redirect는 orError가 접지 않고 그대로 던진다(lib/api/server.ts).
-  const result = await orError(getInquiries({ page, page_size: SUPPORT_PAGE_SIZE }));
+  const result = await orError(getInquiries({ page, page_size: size }));
 
   return (
     <SupportPage
@@ -35,6 +36,7 @@ export default async function InquiriesPage({ searchParams }: PageProps<'/inquir
           <SupportPager
             path={INQUIRIES_PATH}
             page={page}
+            size={size}
             totalPages={result.value.total_pages}
             total={result.value.total}
           />

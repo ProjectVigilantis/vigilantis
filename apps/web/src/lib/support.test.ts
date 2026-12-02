@@ -10,6 +10,7 @@ import {
   notificationHref,
   notificationText,
   parsePage,
+  parsePageSize,
   supportPageHref,
 } from './support.ts';
 
@@ -83,4 +84,17 @@ test('쪽 주소 — 1쪽은 ?page=를 적지 않는다', () => {
   assert.equal(supportPageHref('/inquiries', 1), '/inquiries');
   assert.equal(supportPageHref('/inquiries', 0), '/inquiries');
   assert.equal(supportPageHref('/signup-requests', 4), '/signup-requests?page=4');
+});
+
+test('쪽 건수: 20 · 50 · 100만 받고 그 밖은 기본 20이다(서버 상한 100)', () => {
+  assert.equal(parsePageSize(undefined), 20);
+  assert.equal(parsePageSize('50'), 50);
+  assert.equal(parsePageSize(['100', '20']), 100);
+  for (const bad of ['0', '30', '101', '1000', '50.0', ' 50', 'abc', '']) assert.equal(parsePageSize(bad), 20, bad);
+});
+
+test('쪽 주소: 기본 건수는 적지 않고, 다른 건수는 ?size=로 남긴다', () => {
+  assert.equal(supportPageHref('/inquiries', 1, 20), '/inquiries');
+  assert.equal(supportPageHref('/inquiries', 1, 50), '/inquiries?size=50');
+  assert.equal(supportPageHref('/inquiries', 3, 100), '/inquiries?page=3&size=100');
 });

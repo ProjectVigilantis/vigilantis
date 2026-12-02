@@ -28,6 +28,7 @@ import {
   type ExecutionTransition,
 } from '@/components/incidents/execution-status-panel';
 import { EmptyState } from '@/components/empty-state';
+import { ReportDraft } from '@/components/incidents/report-draft';
 import { ExecutionStatusBadge, StatusBadge } from '@/components/status-badge';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -944,6 +945,13 @@ export function IncidentDetail({
           </ul>
         )}
       </Section>
+
+      {/* 침해사고 신고는 보안 인시던트의 일이다. 서버는 분류를 거르지 않지만 비용 인시던트에는 두지 않는다. */}
+      {incident.category === 'SECOPS' ? (
+        <Section title="침해사고 신고 초안">
+          <ReportDraft incidentId={incident.incident_id} />
+        </Section>
+      ) : null}
 
       <ExecutionsArea
         incident={incident}

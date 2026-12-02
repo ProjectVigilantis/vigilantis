@@ -5,7 +5,8 @@ import Link from 'next/link';
 import type { ReactNode } from 'react';
 
 import { AutoRefresh } from '@/components/auto-refresh';
-import { supportPageHref } from '@/lib/support';
+import { SUPPORT_PAGE_SIZE, SUPPORT_PAGE_SIZES, supportPageHref } from '@/lib/support';
+import { cn } from '@/lib/utils';
 
 export function SupportPage({
   title,
@@ -47,16 +48,18 @@ const PAGE_LINK_OFF = 'text-muted-foreground rounded-md px-2 py-1.5 text-sm font
 
 /**
  * 쪽 이동(#565 페이지 응답). 한 쪽뿐이면 건수만 적는다. 마지막 쪽을 넘는 주소로 들어오면 서버가 빈 목록을 주므로
- * 마지막 쪽으로 돌아가는 링크를 둔다.
+ * 마지막 쪽으로 돌아가는 링크를 둔다. 쪽 건수를 바꾸면 1쪽으로 간다(같은 쪽 번호가 다른 건을 가리키게 되므로).
  */
 export function SupportPager({
   path,
   page,
+  size = SUPPORT_PAGE_SIZE,
   totalPages,
   total,
 }: {
   path: string;
   page: number;
+  size?: number;
   totalPages: number;
   total: number;
 }) {
@@ -64,7 +67,7 @@ export function SupportPager({
     return (
       <p role="status" className="text-muted-foreground text-sm">
         {page}쪽에는 건이 없습니다.{' '}
-        <Link href={supportPageHref(path, totalPages)} className="text-link font-semibold hover:underline">
+        <Link href={supportPageHref(path, totalPages, size)} className="text-link font-semibold hover:underline">
           마지막 쪽({totalPages}쪽)으로
         </Link>
       </p>
@@ -75,17 +78,34 @@ export function SupportPager({
       <p className="text-muted-foreground text-sm tabular-nums">
         모두 {total}건{totalPages > 1 ? ` · ${page} / ${totalPages}쪽` : ''}
       </p>
+      {total > SUPPORT_PAGE_SIZES[0] ? (
+        <div role="group" aria-label="쪽 건수" className="flex items-center gap-1">
+          {SUPPORT_PAGE_SIZES.map((option) => (
+            <Link
+              key={option}
+              href={supportPageHref(path, 1, option)}
+              aria-current={option === size ? 'true' : undefined}
+              className={cn(
+                'rounded px-2 py-1.5 text-xs tabular-nums transition-colors',
+                option === size ? 'text-foreground font-semibold' : 'text-foreground-secondary hover:text-foreground',
+              )}
+            >
+              {option}건씩
+            </Link>
+          ))}
+        </div>
+      ) : null}
       {totalPages > 1 ? (
         <div className="flex gap-2">
           {page > 1 ? (
-            <Link href={supportPageHref(path, page - 1)} className={PAGE_LINK}>
+            <Link href={supportPageHref(path, page - 1, size)} className={PAGE_LINK}>
               이전
             </Link>
           ) : (
             <span aria-disabled className={PAGE_LINK_OFF}>이전</span>
           )}
           {page < totalPages ? (
-            <Link href={supportPageHref(path, page + 1)} className={PAGE_LINK}>
+            <Link href={supportPageHref(path, page + 1, size)} className={PAGE_LINK}>
               다음
             </Link>
           ) : (

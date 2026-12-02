@@ -120,6 +120,29 @@ export function evidenceExportUrl(incidentId: string, format: EvidenceExportForm
   return `${apiBaseUrl()}/api/v1/incidents/${encodeURIComponent(incidentId)}/evidence/export?format=${format}`;
 }
 
+/** 신고 초안 파일명. 서버 `Content-Disposition`과 같은 이름이다(apps/core-api/report_draft.py). */
+export function reportDraftFilename(incidentId: string, format: EvidenceExportFormat): string {
+  return `incident-${incidentId}-report-draft.${format}`;
+}
+
+function reportDraftPath(incidentId: string, format: EvidenceExportFormat): string {
+  return `/incidents/${encodeURIComponent(incidentId)}/report-draft?format=${format}`;
+}
+
+/**
+ * 침해사고 신고 초안 생성(#623 · PR #631). 모델 호출이라 수십 초 걸린다. 만든 판은 서버가 7일 보관한다.
+ * 오류는 JSON 봉투라 `<a>` 이동 대신 fetch + Blob으로 받고, 파일명은 `reportDraftFilename`으로 정한다
+ * (그래야 CORS `expose_headers`에 `Content-Disposition`을 더하지 않는다).
+ */
+export async function generateReportDraft(incidentId: string, format: EvidenceExportFormat): Promise<Blob> {
+  return requestFile(reportDraftPath(incidentId, format), { method: 'POST' });
+}
+
+/** 보관된 최신 신고 초안. 없거나 7일이 지났으면 404 `REPORT_DRAFT_NOT_FOUND`다. */
+export async function downloadReportDraft(incidentId: string, format: EvidenceExportFormat): Promise<Blob> {
+  return requestFile(reportDraftPath(incidentId, format));
+}
+
 /** REST 오류 봉투({"error":{code,message,request_id}})를 담은 typed error. */
 export class ApiError extends Error {
   readonly httpStatus: number;
@@ -176,19 +199,34 @@ async function requestWithStatus<T>(
   }
   const body: unknown = await response.json().catch(() => null);
 
-  if (!response.ok) {
-    const detail = (body as ErrorResponse | null)?.error;
-    const error = new ApiError(
-      response.status,
-      detail?.code ?? 'INTERNAL_ERROR',
-      detail?.message ?? `요청이 실패했습니다 (HTTP ${response.status})`,
-      detail?.request_id ?? '',
-    );
-    // 401 = 세션 없음 · 만료 · 회수(`AUTH_REQUIRED`). 처리는 전송이 정한다 — 브라우저는 로그인 이동, 서버는 redirect.
-    if (response.status === 401) transport.onAuthRequired?.();
-    throw error;
-  }
+  if (!response.ok) throw failedResponse(response, body, transport);
   return { httpStatus: response.status, body: body as T };
+}
+
+/** 실패 응답(오류 봉투)을 `ApiError`로 바꾼다. */
+function failedResponse(response: Response, body: unknown, transport: ApiTransport): ApiError {
+  const detail = (body as ErrorResponse | null)?.error;
+  const error = new ApiError(
+    response.status,
+    detail?.code ?? 'INTERNAL_ERROR',
+    detail?.message ?? `요청이 실패했습니다 (HTTP ${response.status})`,
+    detail?.request_id ?? '',
+  );
+  // 401 = 세션 없음 · 만료 · 회수(`AUTH_REQUIRED`). 처리는 전송이 정한다 — 브라우저는 로그인 이동, 서버는 redirect.
+  if (response.status === 401) transport.onAuthRequired?.();
+  return error;
+}
+
+/** 파일 응답을 Blob으로 받는다. 실패는 JSON 오류 봉투라 다른 호출과 같은 `ApiError`로 던진다. 브라우저 전용. */
+async function requestFile(path: string, init: RequestInit = {}): Promise<Blob> {
+  let response: Response;
+  try {
+    response = await fetch(`${apiBaseUrl()}/api/v1${path}`, { cache: 'no-store', credentials: 'include', ...init });
+  } catch (error) {
+    throw networkFailure(error);
+  }
+  if (!response.ok) throw failedResponse(response, await response.json().catch(() => null), BROWSER);
+  return response.blob();
 }
 
 async function request<T>(path: string, init?: RequestInit, transport?: ApiTransport): Promise<T> {

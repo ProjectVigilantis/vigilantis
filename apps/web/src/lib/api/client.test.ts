@@ -12,7 +12,9 @@ import {
   changeUserStatus,
   confirmPasswordReset,
   createReadApi,
+  downloadReportDraft,
   evidenceExportUrl,
+  generateReportDraft,
   getAssets,
   getInquiries,
   getMe,
@@ -22,6 +24,7 @@ import {
   getUserEvents,
   inviteUser,
   purchaseMySubscription,
+  reportDraftFilename,
   requestPasswordReset,
   resendInvite,
   revokeUserSessions,
@@ -533,4 +536,23 @@ test('근거 내보내기 주소는 API 출처의 export 경로이고 id를 인�
   assert.equal(md.pathname, '/api/v1/incidents/inc%2F1/evidence/export');
   assert.equal(md.searchParams.get('format'), 'md');
   assert.equal(new URL(evidenceExportUrl('inc-2', 'json')).searchParams.get('format'), 'json');
+});
+
+test('신고 초안: 만들기는 POST, 보관본은 GET이고 파일 본문을 그대로 돌려준다', async (t) => {
+  const sent = stubFetch(t, () => new Response('# 초안', { status: 200, headers: { 'Content-Type': 'text/markdown' } }));
+  const made = await generateReportDraft('inc 1', 'md');
+  const saved = await downloadReportDraft('inc 1', 'json');
+  assert.equal(await made.text(), '# 초안');
+  assert.ok(saved instanceof Blob);
+  assert.equal(sent[0].method, 'POST');
+  assert.ok(sent[0].url.endsWith('/api/v1/incidents/inc%201/report-draft?format=md'), sent[0].url);
+  assert.equal(sent[1].method, 'GET');
+  assert.ok(sent[1].url.endsWith('/api/v1/incidents/inc%201/report-draft?format=json'), sent[1].url);
+  assert.equal(reportDraftFilename('inc-1', 'json'), 'incident-inc-1-report-draft.json');
+});
+
+test('신고 초안: 모델 미연결 503은 오류 봉투의 코드로 올라온다', async (t) => {
+  stubFetch(t, errorResponse(503, 'REPORT_DRAFT_MODEL_UNAVAILABLE'));
+  await assert.rejects(generateReportDraft('inc-1', 'md'), (error) =>
+    error instanceof ApiError && error.httpStatus === 503 && error.code === 'REPORT_DRAFT_MODEL_UNAVAILABLE');
 });
