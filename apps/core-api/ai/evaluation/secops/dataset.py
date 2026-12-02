@@ -33,6 +33,9 @@ FIXED_CASE_IDS = [f"C{i:02}" for i in range(1, 11)]
 
 def fixture_nacl_rule_numbers(graph_input: SecOpsGraphInput) -> dict[str, int]:
     """오프라인 계측용 서버 값 대역. 실제 NACL 조회·가용성 검증 결과가 아니다."""
+    # 진단 전용 입력(빈 메뉴·자산 없음 가능)은 서비스도 NACL 규칙 번호를 고르지 않는다.
+    if not graph_input.capabilities:
+        return {}
     return {
         target: 1 for target in secops_action_targets(graph_input.asset_context)["RUNBOOK_NACL_ADD_DENY"]
     }

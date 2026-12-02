@@ -61,6 +61,8 @@
 #   - **정지된 테넌트** — 새 실행(POST /actions/execute)은 플랫폼 운영자를 포함해 409 TENANT_SUSPENDED 다
 #     (새 실행은 고객 계정에 들어가는 일이다). 종료(POST /incidents/{id}/resolve)는 고객사 사용자에게
 #     409 TENANT_SUSPENDED 이고, 플랫폼 운영자에게는 받는다(해지한 고객의 열린 인시던트 정리). 조회는 그대로다.
+#     정지로 시작하지 못한 분석(PENDING)이 남은 SecOps 는 High 선차단이 끝난 FAILED · AWAITING_CLOSURE 만
+#     받고, 분석은 결과 없이 대기로 남긴 채 닫는다(닫힌 건은 재개 뒤에도 분석하지 않는다).
 #   - **판정 순서** — 역할(403 AUTH_FORBIDDEN · 대상을 읽기 전) → 범위(404) → 같은 Key 재요청(실행만 ·
 #     200 재생 · 다른 조치면 409 IDEMPOTENCY_KEY_CONFLICT) → 정지(409 TENANT_SUSPENDED)
 #     → 인시던트 · 제안 상태(409). 범위를 정지보다 먼저 봐야 범위 밖 테넌트의 정지 여부가 새지 않고,

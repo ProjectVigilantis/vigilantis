@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from agent_dispatcher import verify_graph_output
 from schemas.incidents import AgentInvocationStatus
 
 from ai import agent
@@ -61,15 +62,22 @@ def request_manifest(cases: list[EvalCase], answers: dict[str, Answer]) -> list[
         answer = answers[case.case_id]
         if not answer.allowed_statuses:
             raise ValueError(f"{case.case_id}: request replay requires a decided answer")
+        diagnosis = case.graph_input.no_action_reason is not None
         for status in sorted(answer.allowed_statuses):
             # 근거 선행 그래프는 1회 호출이다. 조치를 제시하면 decision=[1]이고 실행 계획은 코드가 조립한다.
-            client = _RequestRecorder([
+            # 진단 전용 입력은 결정 칸 없는 진단 응답 1회이며 후보가 없다.
+            stub = (
+                agent.SecOpsDiagnosisOutput(
+                    observation="동결 관측 대역이다.", diagnosis="위험 해석 대역이다.",
+                    rationale="조치 없음 이유 해설 대역이다.",
+                ) if diagnosis else
                 agent.SecOpsEvidenceDecisionOutput(
                     observation="동결 관측 대역이다.", diagnosis="위험 해석 대역이다.",
                     rationale="조치 판단 대역이다.",
                     decision=[1] if status == "SUCCEEDED" else [],
-                ),
-            ])
+                )
+            )
+            client = _RequestRecorder([stub])
             output = agent.run_secops_graph(
                 case.graph_input, client=client,
                 nacl_rule_numbers=fixture_nacl_rule_numbers(case.graph_input),
@@ -78,7 +86,17 @@ def request_manifest(cases: list[EvalCase], answers: dict[str, Answer]) -> list[
                     or output.invocation_status.value != status
                     or len(client.request_hashes) != agent.SECOPS_MODEL_CALLS):
                 raise ValueError(f"{case.case_id}: request replay did not complete {status}")
-            if status == "SUCCEEDED":
+            if diagnosis:
+                # 대역 응답이 서비스 수용 계약(서버 이유 일치·후보 없음)을 통과하는지까지 모델 없이 확인한다.
+                accepted = verify_graph_output(
+                    case.graph_input, output, case.graph_input.incident_id,
+                    nacl_rule_numbers=fixture_nacl_rule_numbers(case.graph_input),
+                )
+                if (accepted != output or output.candidates
+                        or output.no_action_reason is None
+                        or output.no_action_reason.value != answer.no_action_reason):
+                    raise ValueError(f"{case.case_id}: diagnosis replay differs from the server reason")
+            elif status == "SUCCEEDED":
                 _require_assembly_matches_answer(case.case_id, output, answer)
             result.append({
                 "case_id": case.case_id, "status": status, "requests": client.request_hashes,

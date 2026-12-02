@@ -66,6 +66,7 @@ import { cn, formatKst } from '@/lib/utils';
 import type {
   AssetItem,
   AnalysisFailureReason,
+  AnalysisNoActionReason,
   AnalysisResultStatus,
   IncidentResponse,
   IsoDateTime,
@@ -97,17 +98,38 @@ const ANALYSIS_LABELS: Record<AnalysisResultStatus, string> = {
   NO_PROPOSAL: 'AI 조치 제안 없음',
   GUARDRAIL_REJECTED: '모든 AI 제안이 가드레일에서 거절됨',
   FAILED: '분석 실패',
-  NO_ACTION_AVAILABLE: 'AI가 제공할 조치 없음',
+  NO_ACTION_AVAILABLE: 'AI가 제공할 조치 없음 (이전 기록)',
   UNAVAILABLE: '저장된 평가 기록만으로 분석 결과를 확인할 수 없음',
 };
 
-/**
- * 관제자가 할 일이 정해진 실패 사유만 문장으로 보여 준다(#434). 나머지 사유 코드는 상태 라벨로만
- * 갈린다 — 내부 검증 단계의 이름은 관제자의 다음 행동을 바꾸지 않는다.
- */
-const FAILURE_REASON_NOTICES: Partial<Record<AnalysisFailureReason, string>> = {
-  NO_ACTION_AVAILABLE: '이 위협 유형에는 AI가 제공할 조치가 없습니다.',
+const NO_ACTION_REASON_NOTICES: Record<AnalysisNoActionReason, string> = {
+  NO_ACTION_AVAILABLE: '이 위협·자산에 제공할 자동 조치가 없습니다.',
   SOURCE_ADDRESS_UNSUPPORTED: 'IPv6 출발지는 NACL 차단을 지원하지 않습니다.',
+  NACL_TARGET_UNAVAILABLE: 'NACL 차단에 필요한 대상을 확인할 수 없습니다.',
+};
+
+const CONTRACT_FAILURE_NOTICE = '진단 결과가 서버 검증을 통과하지 못했습니다. 근거 부족이나 조치 불필요 판정이 아닙니다.';
+const FAILURE_REASON_NOTICES: Record<AnalysisFailureReason, string> = {
+  MODEL_REJECTED: '모델 호출이 거절되었습니다. 인증·요청 오류 또는 이전 기록의 모델 응답 거부일 수 있어 원인을 구분할 수 없습니다.',
+  MODEL_REFUSAL: '모델이 진단 응답 생성을 거부했습니다.',
+  MODEL_CONTRACT_VIOLATION: '모델 요청·응답 형식을 처리하지 못했습니다. 근거 부족이나 조치 불필요 판정이 아닙니다.',
+  MODEL_UNAVAILABLE: '모델 서비스의 시간 초과·일시 오류로 진단을 완료하지 못했습니다.',
+  INSUFFICIENT_EVIDENCE: '진단에 필요한 근거가 부족합니다. 위협이 없거나 조치가 불필요하다는 뜻은 아닙니다.',
+  RUNBOOK_NOT_OFFERED: CONTRACT_FAILURE_NOTICE,
+  TARGET_NOT_ALLOWED: CONTRACT_FAILURE_NOTICE,
+  SERVER_PARAMETER_UNAVAILABLE: '자동 조치에 필요한 서버 값을 준비하지 못했습니다.',
+  CANDIDATE_CONTRACT_VIOLATION: CONTRACT_FAILURE_NOTICE,
+  OUTPUT_CONTRACT_VIOLATION: CONTRACT_FAILURE_NOTICE,
+  DECISION_MISMATCH: CONTRACT_FAILURE_NOTICE,
+  EVIDENCE_NOT_IN_INPUT: CONTRACT_FAILURE_NOTICE,
+  REVIEWED_RISK_MISMATCH: CONTRACT_FAILURE_NOTICE,
+  SERVER_VALUE_MISMATCH: CONTRACT_FAILURE_NOTICE,
+  SSH_DENY_PARAMETER_MISMATCH: CONTRACT_FAILURE_NOTICE,
+  UNSTORABLE_VALUE: CONTRACT_FAILURE_NOTICE,
+  GRAPH_INPUT_UNAVAILABLE: '진단 입력을 준비하지 못했습니다. 근거 부족이나 조치 불필요 판정이 아닙니다.',
+  NO_ACTION_AVAILABLE: NO_ACTION_REASON_NOTICES.NO_ACTION_AVAILABLE,
+  SOURCE_ADDRESS_UNSUPPORTED: NO_ACTION_REASON_NOTICES.SOURCE_ADDRESS_UNSUPPORTED,
+  ANALYSIS_RETRY_EXHAUSTED: '분석 재시도 한도에 도달해 진단을 완료하지 못했습니다.',
 };
 
 /**
@@ -117,11 +139,38 @@ const FAILURE_REASON_NOTICES: Partial<Record<AnalysisFailureReason, string>> = {
 function AnalysisArea({ incident }: { incident: IncidentResponse }) {
   const result = incident.analysis_result;
   if (result === null) return null;
-  const notice = result.failure_reason !== null ? FAILURE_REASON_NOTICES[result.failure_reason] : undefined;
+  const failureReason = result.failure_reason;
+  const noActionReason = result.no_action_reason;
   return (
     <Section title="분석 결과">
       <p className="text-sm">{ANALYSIS_LABELS[result.status]}</p>
-      {notice !== undefined ? <p className="text-sm">{notice}</p> : null}
+      {failureReason != null ? (
+        <div className="flex flex-col gap-1 text-sm">
+          <p className="text-muted-foreground text-xs">
+            {result.status === 'NO_ACTION_AVAILABLE' ? '조치 없음 사유' : '실패 사유'}
+          </p>
+          <p>{Object.hasOwn(FAILURE_REASON_NOTICES, failureReason)
+            ? FAILURE_REASON_NOTICES[failureReason]
+            : '알 수 없는 분석 실패 사유입니다. 저장된 사유 코드를 확인하세요.'}</p>
+          <code className="text-muted-foreground font-mono text-xs break-all">{failureReason}</code>
+        </div>
+      ) : result.status === 'FAILED' ? (
+        <p className="text-sm">분석 실패 사유가 저장되어 있지 않습니다.</p>
+      ) : null}
+      {noActionReason != null ? (
+        <div className="flex flex-col gap-1 text-sm">
+          <p className="text-muted-foreground text-xs">자동 조치 없음 사유</p>
+          <p>{Object.hasOwn(NO_ACTION_REASON_NOTICES, noActionReason)
+            ? NO_ACTION_REASON_NOTICES[noActionReason]
+            : '서버가 제공할 자동 조치가 없습니다. 저장된 사유 코드를 확인하세요.'}</p>
+          <code className="text-muted-foreground font-mono text-xs break-all">{noActionReason}</code>
+        </div>
+      ) : null}
+      {result.status === 'NO_PROPOSAL' || result.status === 'NO_ACTION_AVAILABLE' || noActionReason != null ? (
+        <p className="text-muted-foreground text-xs">
+          자동 조치 제안이 없다는 뜻이며, 조치가 불필요하거나 위협이 해소됐다는 뜻은 아닙니다.
+        </p>
+      ) : null}
       {result.guardrail_rejections.length > 0 ? (
         <ul className="flex flex-col gap-1">
           {result.guardrail_rejections.map((rejection, i) => (

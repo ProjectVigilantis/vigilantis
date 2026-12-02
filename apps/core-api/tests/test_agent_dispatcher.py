@@ -33,18 +33,21 @@ from ai.agent import (  # noqa: E402
     FinOpsCandidateProposalOutput,
     FinOpsEvidenceDecisionOutput,
     FinOpsProposedCandidate,
+    SecOpsDiagnosisOutput,
     SecOpsEvidenceDecisionOutput,
 )
-from ai.model_client import FakeAIModelClient  # noqa: E402
+from ai.model_client import AIModelRejectedError, FailureKind, FakeAIModelClient  # noqa: E402
 from db.repositories import assets as assets_repo  # noqa: E402
 from db.repositories import guardrails as guardrails_repo  # noqa: E402
 from db.repositories import incidents as incidents_repo  # noqa: E402
+from db.repositories import tenants as tenants_repo  # noqa: E402
 from logging_config import JsonLineFormatter  # noqa: E402
 from schemas.agents import AgentGraphOutput, RunbookCandidateDraft  # noqa: E402
 from schemas.api.analysis import AnalysisFailureReason  # noqa: E402
 from schemas.api.assets import AssetType  # noqa: E402
 from schemas.assets import MetricSummary as MetricSummaryContract  # noqa: E402
 from schemas.api.incidents import IncidentStatus, RiskLevel  # noqa: E402
+from schemas.api.tenants import TenantVerificationResult  # noqa: E402
 from schemas.api.ws import WsEventType  # noqa: E402
 from schemas.candidates import CandidateStatus  # noqa: E402
 from schemas.evidence import EvidenceType  # noqa: E402
@@ -1138,20 +1141,65 @@ def test_a_claim_within_the_ceiling_is_left_alone(db):
     assert incident.agent_invocation_status is AgentInvocationStatus.IN_PROGRESS
 
 
-def test_secops_without_collected_asset_finishes_as_input_failure(db):
-    """입력 불가는 모델 호출 없이 끝내며 위협의 초기 판정은 보존한다."""
-    incident_id = incident_intake.create_incident_from_intake(
-        db, _secops_intake()
-    ).incident_id
+def _diagnosis_client() -> FakeAIModelClient:
+    """진단 전용 대본 — 근거 3줄만. 고를 메뉴가 없어 결정 칸이 없다."""
+    return _client(SecOpsDiagnosisOutput(
+        observation="2026-09-02 09:00 UTC에 위협이 관측됐다",
+        diagnosis="서버 초기 판정의 등급이 관측의 어떤 사실에 기대는지 설명한다",
+        rationale="자동 조치가 제공되지 않아 관제자가 대상과 출발지 기록을 직접 확인한다",
+    ))
 
-    report = agent_dispatcher.dispatch_pending_analysis(db, client=_client())
 
-    assert (report.scanned, report.unsupported, report.claimed, report.failed) == (1, 0, 1, 1)
+def _diagnosed(db, client_pg, incident_id, client, *, no_action_reason) -> dict:
+    """진단 호출 1회로 NO_PROPOSAL 닫힘을 확인하고 조회 응답을 돌려준다. 후보·실행은 없다."""
+    report = _cycle(db, client)
+    assert (report.claimed, report.no_proposal, report.errored) == (1, 1, 0)
+    assert len(client.sent) == 1
+    data = client_pg.get(f"/api/v1/incidents/{incident_id}").json()
+    assert data["analysis_result"] == {
+        "status": "NO_PROPOSAL", "guardrail_rejections": [], "failure_reason": None,
+        "no_action_reason": no_action_reason,
+    }
+    [listed] = [item for item in client_pg.get("/api/v1/incidents").json()["items"]
+                if item["incident_id"] == incident_id]
+    assert listed["analysis_result"] == data["analysis_result"]
+    # 진단은 보존되고 사용자 종료를 기다린다 — 실행 권한(후보·승인 대기)은 생기지 않는다
+    assert data["status"] == "AWAITING_CLOSURE"
+    assert len(data["summary_lines"]) == 3 and data["recommendations"] == []
+    assert data["executions"] == []
+    assert incidents_repo.list_candidates(db, incident_id) == []
+    row = incidents_repo.get_incident(db, incident_id)
+    db.refresh(row)
+    assert (row.agent_invocation_status, row.agent_failure_reason, row.agent_no_action_reason) == (
+        AgentInvocationStatus.NO_PROPOSAL, None, no_action_reason,
+    )
+    assert row.agent_wait_started_at is None
+    return data
+
+
+def _never_called(*args, **kwargs):
+    pytest.fail("진단 전용 입력은 NACL 조회를 열지 않는다")
+
+
+def test_secops_without_collected_asset_is_diagnosed_from_the_event_alone(db, client_pg, monkeypatch):
+    """사본이 대상 미수집을 기록한 위협은 자산 없이 진단한다 — 자산·조치·NACL 조회를 지어내지 않는다."""
+    from schemas.api.incidents import ResponseMode
+
+    intake = _secops_intake()
+    intake.initial_risk = intake.initial_risk.model_copy(update={
+        "initial_risk_level": RiskLevel.MEDIUM, "response_mode": ResponseMode.AGENT_WAIT,
+    })
+    incident_id = incident_intake.create_incident_from_intake(db, intake).incident_id
+    monkeypatch.setattr(agent_dispatcher, "resolve_nacl_add_deny_rule_number", _never_called)
+    client = _diagnosis_client()
+
+    _diagnosed(db, client_pg, incident_id, client, no_action_reason="NACL_TARGET_UNAVAILABLE")
+
+    payload = client.sent[0]["user_payload"]
+    assert payload["asset"] is None and "available_actions" not in payload
+    assert payload["evidences"][0]["content"]["context"]["target_status"] == "not_collected"
     incident = incidents_repo.get_incident(db, incident_id)
-    db.refresh(incident)
-    assert incident.agent_invocation_status is AgentInvocationStatus.FAILED
-    assert incident.status is IncidentStatus.FAILED
-    assert incident.initial_risk_level is RiskLevel.HIGH
+    assert incident.initial_risk_level is RiskLevel.MEDIUM
 
 
 NACL_ID = "acl-0abc123456789def0"
@@ -1225,36 +1273,240 @@ def _closed_without_model(db, client_pg, caplog, incident_id, client) -> dict:
     return data["analysis_result"]
 
 
-def test_open_ip_with_empty_menu_reads_as_no_action_not_analysis_failure(db, client_pg, caplog):
-    """조치 메뉴가 빈 위협은 분석 고장이 아니라 제공할 자동 조치가 없는 것이다(#434)."""
+def test_open_ip_with_empty_menu_is_diagnosed_as_no_proposal_with_its_reason(db, client_pg):
+    """조치 메뉴가 빈 위협도 진단은 끝난다 — 분석 고장이 아니라 제공할 자동 조치가 없는 것이다."""
     _seed_asset_row(db, arn=SG_ARN, asset_type=AssetType.SG, resource_id=GROUP_ID,
                     spec={"attached": True, "open_to_world": []}, state=None)
     incident_id = incident_intake.create_incident_from_intake(db, _open_ip_intake()).incident_id
 
-    result = _closed_without_model(db, client_pg, caplog, incident_id, _client())
-
-    assert result == {"status": "NO_ACTION_AVAILABLE", "guardrail_rejections": [],
-                      "failure_reason": "NO_ACTION_AVAILABLE"}
-    row = incidents_repo.get_incident(db, incident_id)
-    db.refresh(row)
-    assert (row.agent_invocation_status, row.agent_failure_reason) == (
-        AgentInvocationStatus.FAILED, "NO_ACTION_AVAILABLE"
-    )
+    _diagnosed(db, client_pg, incident_id, _diagnosis_client(), no_action_reason="NO_ACTION_AVAILABLE")
 
 
-def test_ipv6_ssh_source_is_closed_before_the_paid_model_call(db, client_pg, monkeypatch, caplog):
-    """IPv6 출발지는 NACL CidrBlock 차단으로 표현할 수 없다 — 메뉴가 있어도 모델 전에 닫는다(#434)."""
+def test_ipv6_ssh_source_is_diagnosed_without_opening_the_nacl_lookup(db, client_pg, monkeypatch):
+    """IPv6 출발지는 NACL CidrBlock 차단으로 표현할 수 없다 — NACL이 하나 있어도 규칙 조회를 열지 않는다."""
     incident_id = _pending_secops(db, medium=True, source_ip="2001:db8::10")
-    monkeypatch.setattr(agent_dispatcher, "resolve_nacl_add_deny_rule_number",
-                        lambda *args, **kwargs: pytest.fail("규칙 번호 조회 전에 닫혀야 한다"))
+    monkeypatch.setattr(agent_dispatcher, "resolve_nacl_add_deny_rule_number", _never_called)
+    monkeypatch.setattr(incidents_repo, "list_open_nacl_rule_numbers", _never_called)
 
-    result = _closed_without_model(db, client_pg, caplog, incident_id, _client())
+    _diagnosed(db, client_pg, incident_id, _diagnosis_client(),
+               no_action_reason="SOURCE_ADDRESS_UNSUPPORTED")
 
-    assert result == {"status": "NO_ACTION_AVAILABLE", "guardrail_rejections": [],
-                      "failure_reason": "SOURCE_ADDRESS_UNSUPPORTED"}
+
+def test_uncaptured_guardduty_finding_is_diagnosed_and_analyzed_once(db, client_pg):
+    """탐지 ARN이 대상인 GuardDuty — 자산 없이 진단하고 분석 활동 로그는 같은 저장에서 1건이다(#589)."""
+    from db import models
+    from sqlalchemy import select
+
+    finding = f"arn:aws:guardduty:{REGION}:{ACCOUNT}:detector/d-1/finding/finding-1"
+    threat_event_id = "9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c64"
+    intake = SecOpsIncidentIntake.model_validate({
+        "title": "GuardDuty 탐지",
+        "threat_event": {
+            "threat_event_id": threat_event_id, "source_event_id": "finding-1",
+            "event_type": "GUARDDUTY_FINDING", "target_arn": finding,
+            "occurred_at": "2026-09-02T09:00:00Z",
+            "payload": {
+                "finding_id": "finding-1", "finding_type": "Recon:IAMUser/MaliciousIPCaller",
+                "severity": 5.0, "resource_type": "AccessKey", "region": REGION,
+                "finding_region": REGION, "first_seen_at": "2026-09-02T08:00:00Z",
+                "last_seen_at": "2026-09-02T09:00:00Z",
+            },
+            "deduplication_key": "GUARDDUTY_FINDING:finding-1",
+            "collected_at": "2026-09-02T09:00:01Z",
+        },
+        "initial_risk": {
+            "threat_event_id": threat_event_id, "initial_risk_level": "MEDIUM",
+            "response_mode": "AGENT_WAIT", "reason_codes": ["RISK_GUARDDUTY_FINDING"],
+        },
+    })
+    incident_id = incident_intake.create_incident_from_intake(db, intake).incident_id
+    client = _diagnosis_client()
+
+    _diagnosed(db, client_pg, incident_id, client, no_action_reason="NO_ACTION_AVAILABLE")
+
+    assert client.sent[0]["user_payload"]["asset"] is None
+    analyzed = db.scalars(select(models.PlatformEvent).where(
+        models.PlatformEvent.target_id == incident_id,
+        models.PlatformEvent.action == "INCIDENT_ANALYZE",
+    )).all()
+    assert [(row.outcome.value, row.details) for row in analyzed] == [
+        ("SUCCEEDED", {"before": "ANALYZING", "after": "AWAITING_CLOSURE"}),
+    ]
+
+
+def test_missing_intake_snapshot_is_insufficient_evidence_without_a_model_call(db, client_pg, caplog):
+    """사본이 없는 기존 근거는 근거 부족이다 — 대상 미확보 기록과 달리 진단하지 않고 이유도 짓지 않는다."""
+    incident_id = _pending_secops(db, medium=True, source_ip="2001:db8::10")
+    row = next(item for item in incidents_repo.list_evidence(db, incident_id)
+               if item.evidence_type is EvidenceType.THREAT)
+    row.content = {"event": row.content["event"]}
+    db.commit()
+
+    result = _closed_without_model(db, client_pg, caplog, incident_id, _diagnosis_client())
+
+    assert result == {"status": "FAILED", "guardrail_rejections": [],
+                      "failure_reason": "INSUFFICIENT_EVIDENCE", "no_action_reason": None}
+
+
+def test_refused_diagnosis_keeps_the_refusal_and_the_server_reason(db, client_pg):
+    """진단 호출의 실제 거절은 MODEL_REFUSAL이고, 서버가 확정한 조치 없음 이유는 그대로 남는다."""
+    incident_id = _pending_secops(db, medium=True, source_ip="2001:db8::10")
+
+    class Refusing:
+        def __init__(self):
+            self.calls = 0
+
+        def complete(self, request, response_model):
+            self.calls += 1
+            raise AIModelRejectedError("모델이 응답을 거절했습니다", kind=FailureKind.REFUSAL)
+
+    client = Refusing()
+    report = _cycle(db, client)
+
+    assert (report.failed, report.errored, client.calls) == (1, 0, 1)
+    data = client_pg.get(f"/api/v1/incidents/{incident_id}").json()
+    assert data["status"] == "FAILED"
+    assert data["summary_lines"] == []
+    assert data["analysis_result"] == {
+        "status": "FAILED", "guardrail_rejections": [], "failure_reason": "MODEL_REFUSAL",
+        "no_action_reason": "SOURCE_ADDRESS_UNSUPPORTED",
+    }
+
+
+# ------------------------------------------------------------------------------
+# 테넌트 정지 — 새 AI 분석을 시작하지 않는다 (ADR-0012 §3 ①)
+# ------------------------------------------------------------------------------
+
+
+def _owned_by(db, incident_id: str, tenant_id: str) -> None:
+    from db import models
+
+    db.get(models.Incident, incident_id).tenant_id = tenant_id
+    db.commit()
+
+
+def _left_pending(db, incident_id: str) -> None:
+    """정지가 막은 건은 대기 그대로다 — 분석 기록·회수 횟수·분석 활동 로그가 생기지 않는다."""
+    from db import models
+    from sqlalchemy import select
+
     row = incidents_repo.get_incident(db, incident_id)
     db.refresh(row)
-    assert row.agent_failure_reason == "SOURCE_ADDRESS_UNSUPPORTED"
+    assert (row.agent_invocation_status, row.agent_invocation_started_at, row.agent_reclaim_count) == (
+        AgentInvocationStatus.PENDING, None, 0,
+    )
+    assert db.scalars(select(models.PlatformEvent).where(
+        models.PlatformEvent.target_id == incident_id,
+        models.PlatformEvent.action == "INCIDENT_ANALYZE",
+    )).all() == []
+
+
+def _no_customer_lookup(*args, **kwargs):
+    pytest.fail("정지 테넌트의 분석은 NACL 조회도 열지 않는다")
+
+
+@pytest.mark.parametrize("source_ip", [None, "2001:db8::10"], ids=["actionable", "diagnosis"])
+def test_suspended_tenant_starts_no_new_analysis(db, make_tenant, monkeypatch, source_ip):
+    """정지 테넌트의 대기 분석은 스캔하지 않는다 — 모델·NACL 조회 0회이고 대기 그대로 남는다."""
+    incident_id = _pending_secops(db, medium=True, source_ip=source_ip)
+    tenant_id = make_tenant()
+    _owned_by(db, incident_id, tenant_id)
+    assert tenants_repo.suspend_tenant(db, tenant_id, reason="해지", now=datetime.now(UTC))
+    db.commit()
+    monkeypatch.setattr(agent_dispatcher, "resolve_nacl_add_deny_rule_number", _no_customer_lookup)
+    monkeypatch.setattr(incidents_repo, "list_open_nacl_rule_numbers", _no_customer_lookup)
+    client = _client()
+
+    report = _cycle(db, client)
+
+    assert (report.scanned, report.claimed, report.errored) == (0, 0, 0)
+    assert client.sent == []
+    _left_pending(db, incident_id)
+
+
+def test_suspension_after_the_claim_releases_it_before_any_model_call(
+    db, client_pg, make_tenant, monkeypatch,
+):
+    """선점 뒤 모델 호출 전에 걸린 정지도 막는다 — 선점을 회수 횟수 없이 놓고, 재개하면 그때 분석한다."""
+    incident_id = _pending_secops(db, medium=True, source_ip="2001:db8::10")
+    tenant_id = make_tenant()
+    _owned_by(db, incident_id, tenant_id)
+    claim = incidents_repo.claim_agent_invocation
+
+    def claim_then_suspend(session, claimed_id, *, started_at):
+        claimed = claim(session, claimed_id, started_at=started_at)
+        # 선점 직후의 commit이 정지도 함께 commit한다 — 스캔이 목록을 읽은 뒤에 걸린 정지다
+        assert tenants_repo.suspend_tenant(session, tenant_id, reason="해지", now=datetime.now(UTC))
+        return claimed
+
+    monkeypatch.setattr(incidents_repo, "claim_agent_invocation", claim_then_suspend)
+    client = _client()
+
+    report = _cycle(db, client)
+
+    assert (report.claimed, report.suspended, report.errored) == (1, 1, 0)
+    assert client.sent == []
+    _left_pending(db, incident_id)
+
+    monkeypatch.setattr(incidents_repo, "claim_agent_invocation", claim)
+    assert tenants_repo.resume_tenant(
+        db, tenant_id, result=TenantVerificationResult.OK, reason_code=None, now=datetime.now(UTC),
+    )
+    db.commit()
+    _diagnosed(db, client_pg, incident_id, _diagnosis_client(),
+               no_action_reason="SOURCE_ADDRESS_UNSUPPORTED")
+
+
+@pytest.mark.parametrize("closed", [True, False], ids=["closed-by-platform", "left-open"])
+def test_a_listing_read_before_the_cleanup_never_claims_the_closed_incident(
+    db, client_pg, make_tenant, monkeypatch, audit_actor, closed,
+):
+    """스캔이 목록을 읽은 뒤 정지 → 플랫폼 정리 종료 → 재개. 닫힌 건은 그 목록으로도 선점되지 않고(모델 0회),
+    닫지 않은 대기 건은 재개 뒤 그대로 분석된다."""
+    import uuid
+
+    from schemas.api.incidents import IncidentCategory, ResolutionJudgement
+    from schemas.runbooks import TriggerSource
+    from tests.test_auto_isolation_workflow import _fail_result
+
+    incident_id = _pending_secops(db)  # High 선차단
+    tenant_id = make_tenant()
+    _owned_by(db, incident_id, tenant_id)
+    rejected = workflows.reserve_auto_isolation(
+        db, incident_id, trigger_source=TriggerSource.PRE_MITIGATION_0_5S, now=datetime.now(UTC),
+        execution_id=str(uuid.uuid4()), validated_command=None, guardrail_result=_fail_result(),
+    )
+    assert rejected.execution_id is not None
+    db.commit()
+    listed = incidents_repo.list_pending_agent_analysis(db)
+    assert (incident_id, IncidentCategory.SECOPS) in listed
+    assert tenants_repo.suspend_tenant(db, tenant_id, reason="해지", now=datetime.now(UTC))
+    db.commit()
+    if closed:
+        assert workflows.resolve_incident(
+            db, incident_id, ResolutionJudgement.NO_FURTHER_ACTION, audit_actor=audit_actor,
+        ) is True
+    assert tenants_repo.resume_tenant(
+        db, tenant_id, result=TenantVerificationResult.OK, reason_code=None, now=datetime.now(UTC),
+    )
+    db.commit()
+    monkeypatch.setattr(incidents_repo, "list_pending_agent_analysis", lambda session: listed)
+    monkeypatch.setattr(agent_dispatcher, "resolve_nacl_add_deny_rule_number",
+                        lambda *args, **kwargs: (1, None))
+    client = _secops_client(db, incident_id, candidates=False)
+
+    report = _cycle(db, client)
+
+    if closed:
+        assert (report.claimed, report.skipped, report.errored) == (0, 1, 0)
+        assert client.sent == []
+        _left_pending(db, incident_id)
+        assert incidents_repo.get_incident(db, incident_id).status is IncidentStatus.RESOLVED
+    else:
+        assert (report.claimed, report.no_proposal, report.errored) == (1, 1, 0)
+        assert len(client.sent) == 1
+        data = client_pg.get(f"/api/v1/incidents/{incident_id}").json()
+        assert data["analysis_result"]["status"] == "NO_PROPOSAL"
 
 
 def test_rule_number_resolution_failure_reads_as_server_parameter_unavailable(
@@ -1268,7 +1520,7 @@ def test_rule_number_resolution_failure_reads_as_server_parameter_unavailable(
     result = _closed_without_model(db, client_pg, caplog, incident_id, _client())
 
     assert result == {"status": "FAILED", "guardrail_rejections": [],
-                      "failure_reason": "SERVER_PARAMETER_UNAVAILABLE"}
+                      "failure_reason": "SERVER_PARAMETER_UNAVAILABLE", "no_action_reason": None}
     row = incidents_repo.get_incident(db, incident_id)
     db.refresh(row)
     assert row.agent_failure_reason == "SERVER_PARAMETER_UNAVAILABLE"
@@ -1288,7 +1540,7 @@ def test_model_side_failure_still_reads_as_failed_with_its_reason(db, client_pg,
     data = client_pg.get(f"/api/v1/incidents/{incident_id}").json()
     assert data["status"] == "FAILED"
     assert data["analysis_result"] == {"status": "FAILED", "guardrail_rejections": [],
-                                       "failure_reason": "MODEL_UNAVAILABLE"}
+                                       "failure_reason": "MODEL_UNAVAILABLE", "no_action_reason": None}
 
 
 def _secops_client(db, incident_id, *, candidates=True):
@@ -1626,6 +1878,7 @@ def test_secops_non_executable_results_remain_readable(db, client_pg, monkeypatc
         "status": recorded["analysis_result"],
         "guardrail_rejections": recorded["guardrail_rejections"],
         "failure_reason": recorded["failure_reason"],
+        "no_action_reason": recorded["no_action_reason"],
     } == data["analysis_result"]
     assert recorded["incident_status"] == data["status"]
     resolved = client_pg.post(f"/api/v1/incidents/{incident_id}/resolve", json={

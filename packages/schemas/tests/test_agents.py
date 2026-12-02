@@ -237,6 +237,100 @@ def test_output_failure_reason_only_on_failed(payload):
 
 
 @pytest.mark.parametrize("payload", [
+    {"invocation_status": "NO_PROPOSAL", "summary_lines": SUMMARY3,
+     "no_action_reason": "NACL_TARGET_UNAVAILABLE"},
+    # 진단 호출이 실패해도 서버가 확정한 조치 없음 이유는 실패 사유와 함께 남는다
+    {"invocation_status": "FAILED", "failure_reason": "MODEL_REFUSAL",
+     "no_action_reason": "SOURCE_ADDRESS_UNSUPPORTED"},
+])
+def test_output_carries_the_server_no_action_reason_on_no_proposal_and_failed(payload):
+    out = AgentGraphOutput.model_validate(payload)
+    assert out.model_dump(mode="json")["no_action_reason"] == payload["no_action_reason"]
+
+
+@pytest.mark.parametrize("payload", [
+    {"invocation_status": "SUCCEEDED", "summary_lines": SUMMARY3, "candidates": [DRAFT],
+     "no_action_reason": "NO_ACTION_AVAILABLE"},
+    {"invocation_status": "NO_PROPOSAL", "summary_lines": SUMMARY3, "no_action_reason": "UNKNOWN"},
+])
+def test_output_rejects_no_action_reason_beside_candidates_or_outside_the_vocabulary(payload):
+    with pytest.raises(ValidationError):
+        AgentGraphOutput.model_validate(payload)
+
+
+GUARDDUTY_FINDING_ARN = "arn:aws:guardduty:ap-northeast-2:123456789012:detector/d-1/finding/f-1"
+
+
+def make_threat(target_arn=EC2_ARN, *, context="uncaptured"):
+    """GuardDuty THREAT 근거. context는 접수 사본의 모양 — uncaptured · captured · None(사본 없음)."""
+    content = {"event": {
+        "threat_event_id": "thr-20260814-001", "source_event_id": "f-1",
+        "event_type": "GUARDDUTY_FINDING", "target_arn": target_arn,
+        "occurred_at": "2026-08-14T09:00:00Z", "collected_at": "2026-08-14T09:00:01Z",
+        "deduplication_key": "guardduty:f-1",
+        "payload": {
+            "finding_id": "f-1", "finding_type": "Recon:IAMUser/MaliciousIPCaller", "severity": 5.0,
+            "resource_type": "AccessKey", "region": "ap-northeast-2",
+            "finding_region": "ap-northeast-2",
+            "first_seen_at": "2026-08-14T08:00:00Z", "last_seen_at": "2026-08-14T09:00:00Z",
+        },
+    }}
+    if context == "uncaptured":
+        content["context"] = {"captured_at": "2026-08-14T09:00:02Z", "target_status": "not_collected"}
+    elif context == "captured":
+        content["context"] = {
+            "captured_at": "2026-08-14T09:00:02Z", "target_status": "available",
+            "target": {"collection_run_id": "run-20260814-001", "asset": ASSET_CONTEXT},
+        }
+    return {"evidence_id": "ev-threat-001", "evidence_type": "THREAT", "content": content}
+
+
+def make_diagnosis_input(**over):
+    """서버가 빈 메뉴를 확정한 진단 전용 입력 — 접수 사본이 대상을 확보하지 못한 탐지."""
+    return make_secops_input(**{
+        "asset_context": None, "evidences": [make_threat(GUARDDUTY_FINDING_ARN)],
+        "isolation_execution": None, "capabilities": [], "no_action_reason": "NO_ACTION_AVAILABLE",
+        **over,
+    })
+
+
+def test_secops_diagnosis_input_keeps_an_uncaptured_target_without_an_asset():
+    sec = SecOpsGraphInput.model_validate(make_diagnosis_input())
+    assert sec.asset_context is None and sec.capabilities == []
+    assert sec.no_action_reason.value == "NO_ACTION_AVAILABLE"
+    captured = SecOpsGraphInput.model_validate(make_diagnosis_input(
+        asset_context=ASSET_CONTEXT, evidences=[make_threat(context="captured")],
+        no_action_reason="NACL_TARGET_UNAVAILABLE",
+    ))
+    assert captured.asset_context.arn == EC2_ARN
+
+
+@pytest.mark.parametrize("over", [
+    {"no_action_reason": None},                             # 빈 메뉴인데 서버가 확정한 이유가 없다
+    {"capabilities": make_secops_input()["capabilities"]},  # 메뉴가 있는데 조치 없음 이유가 붙었다
+    # 사본이 없는 기존 근거로는 대상 미확보를 확정할 수 없다 — 자산을 비울 근거가 없다
+    {"evidences": [make_threat(GUARDDUTY_FINDING_ARN, context=None)]},
+    {"evidences": []},
+    # 사본이 대상을 확보했는데 자산을 비우거나, 사본과 다른 자산을 싣는다
+    {"evidences": [make_threat(context="captured")]},
+    {"asset_context": dict(ASSET_CONTEXT, state="stopped"), "evidences": [make_threat(context="captured")]},
+    {"no_action_reason": "UNKNOWN"},
+])
+def test_secops_diagnosis_input_rejects_unconfirmed_or_fabricated_context(over):
+    with pytest.raises(ValidationError):
+        SecOpsGraphInput.model_validate(make_diagnosis_input(**over))
+
+
+def test_actionable_contracts_serialize_as_before_without_the_no_action_field():
+    """조치 경로의 입력·출력 직렬화(계측 입력·요청 지문의 원천)에 새 칸이 끼지 않는다."""
+    assert "no_action_reason" not in SecOpsGraphInput.model_validate(
+        make_secops_input()).model_dump(mode="json")
+    assert "no_action_reason" not in AgentGraphOutput.model_validate({
+        "invocation_status": "NO_PROPOSAL", "summary_lines": SUMMARY3,
+    }).model_dump(mode="json")
+
+
+@pytest.mark.parametrize("payload", [
     {"invocation_status": "PENDING"},        # Terminal 아님 — Workflow 저장용 상태
     {"invocation_status": "IN_PROGRESS"},
     {"invocation_status": "SUCCEEDED", "summary_lines": SUMMARY3, "candidates": []},

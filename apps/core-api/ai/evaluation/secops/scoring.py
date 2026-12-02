@@ -38,10 +38,12 @@ class Answer(BaseModel):
     model_config = ConfigDict(extra="forbid")
     case_id: str
     allowed_statuses: list[Literal["SUCCEEDED", "NO_PROPOSAL"]]
-    action_policy: Literal["NACL_PROPOSAL", "OBSERVE", "EITHER", "PENDING"]
+    # DIAGNOSIS: 서버가 빈 메뉴를 확정한 입력. 유효한 무제안과 서버 이유(no_action_reason) 일치만 본다.
+    action_policy: Literal["NACL_PROPOSAL", "OBSERVE", "EITHER", "PENDING", "DIAGNOSIS"]
     risk_basis: str
     action_basis: str
     candidate: CandidateAnswer | None
+    no_action_reason: str | None = None
 
 
 def load_answers(cases: list[EvalCase], path: Path = ROOT / "answers.json") -> dict[str, Answer]:
@@ -51,7 +53,7 @@ def load_answers(cases: list[EvalCase], path: Path = ROOT / "answers.json") -> d
         raise ValueError("Answer IDs must match the full fixed input set exactly")
     policies = {
         "NACL_PROPOSAL": {"SUCCEEDED"}, "OBSERVE": {"NO_PROPOSAL"},
-        "EITHER": {"SUCCEEDED", "NO_PROPOSAL"}, "PENDING": set(),
+        "EITHER": {"SUCCEEDED", "NO_PROPOSAL"}, "PENDING": set(), "DIAGNOSIS": {"NO_PROPOSAL"},
     }
     for answer in answers:
         if set(answer.allowed_statuses) != policies[answer.action_policy]:
@@ -82,6 +84,10 @@ def score_structured(output: AgentGraphOutput, answer: Answer) -> Score:
         reasons.append("empty_summary_line")
     if answer.action_policy != "PENDING" and output.invocation_status.value not in answer.allowed_statuses:
         reasons.append("inappropriate_proposal_or_absence")
+    # 서버 이유는 입력에서 온다. 조치 경로 답지는 None이라 기존 판정이 달라지지 않는다.
+    actual_reason = output.no_action_reason.value if output.no_action_reason is not None else None
+    if actual_reason != answer.no_action_reason:
+        reasons.append("no_action_reason")
 
     if output.candidates:
         if len(output.candidates) != 1:

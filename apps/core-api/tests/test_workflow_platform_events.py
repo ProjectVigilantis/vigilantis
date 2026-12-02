@@ -26,7 +26,7 @@ from exceptions import ApiError
 from fastapi.testclient import TestClient
 from schemas.agents import AgentGraphOutput
 from schemas.api.actions import ExecuteActionRequest, ExecutionStatus
-from schemas.api.analysis import AnalysisFailureReason
+from schemas.api.analysis import AnalysisFailureReason, AnalysisNoActionReason
 from schemas.api.auth import PlatformRole, UserRole
 from schemas.api.errors import ErrorCode
 from schemas.api.incidents import IncidentCategory, IncidentStatus, ResolutionJudgement, RiskLevel
@@ -554,6 +554,22 @@ _ANALYSES = {
     "failed-without-reason": (
         AgentGraphOutput(invocation_status=AgentInvocationStatus.FAILED),
         F, "FAILED", "FAILED",
+    ),
+    # 빈 메뉴의 진단 — 분석은 끝났으므로 성공이고, 조치 없음 이유는 활동 로그가 아니라 조회 응답이 싣는다
+    "diagnosis": (
+        AgentGraphOutput(
+            invocation_status=AgentInvocationStatus.NO_PROPOSAL, summary_lines=SUMMARY,
+            no_action_reason=AnalysisNoActionReason.NO_ACTION_AVAILABLE,
+        ),
+        S, "AWAITING_CLOSURE", None,
+    ),
+    "diagnosis-refused": (
+        AgentGraphOutput(
+            invocation_status=AgentInvocationStatus.FAILED,
+            failure_reason=AnalysisFailureReason.MODEL_REFUSAL,
+            no_action_reason=AnalysisNoActionReason.NACL_TARGET_UNAVAILABLE,
+        ),
+        F, "FAILED", "MODEL_REFUSAL",
     ),
 }
 

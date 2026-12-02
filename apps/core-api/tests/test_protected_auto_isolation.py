@@ -16,6 +16,7 @@ from db.repositories import tenant_settings as settings_repo
 from db.repositories import tenants as tenants_repo
 from schemas.api.actions import ExecuteActionRequest, ExecutionStatus
 from schemas.api.assets import AssetType, RelationType
+from schemas.api.tenants import TenantVerificationResult
 from schemas.guardrails import PrecheckReasonCode
 from schemas.runbooks import RunbookId, TriggerSource
 from security import soar
@@ -39,7 +40,8 @@ from tests.test_auto_isolation_workflow import (
 )
 from tests.test_tenant_auto_action import ACCOUNT, _attach, _tenant
 from tests.test_agent_dispatcher import (
-    EC2_ARN, _cycle, _failing_precheck, _passing_precheck, _pending_secops, _secops_client,
+    EC2_ARN, _cycle, _diagnosis_client, _failing_precheck, _passing_precheck, _pending_secops,
+    _secops_client,
 )
 from tests.test_guardduty_ingress import FakeGuardDuty, _events, _finding, _incident_of, _ingest
 
@@ -148,7 +150,7 @@ def test_protected_isolation_is_offered_by_server_without_rewriting_ai_input(
 
 @pytest.mark.parametrize("analysis_case, expected_analysis", [
     ("no_proposal", "NO_PROPOSAL"),
-    ("ipv6", "NO_ACTION_AVAILABLE"),
+    ("ipv6", "NO_PROPOSAL"),  # 빈 메뉴의 진단 — 서버 격리 후보와 별개로 이유를 싣는다
     ("nacl_unavailable", "FAILED"),
     ("ai_rejected", "GUARDRAIL_REJECTED"),
 ])
@@ -174,7 +176,8 @@ def test_server_isolation_does_not_turn_missing_ai_action_into_ai_success(
     monkeypatch.setattr(
         agent_dispatcher, "resolve_nacl_add_deny_rule_number", lambda *args, **kwargs: rule_result,
     )
-    client = _secops_client(db, incident_id, candidates=analysis_case != "no_proposal")
+    client = (_diagnosis_client() if analysis_case == "ipv6"
+              else _secops_client(db, incident_id, candidates=analysis_case != "no_proposal"))
     report = _cycle(db, client)
     assert report.errored == 0
     response = client_pg.get(f"/api/v1/incidents/{incident_id}")
@@ -183,8 +186,13 @@ def test_server_isolation_does_not_turn_missing_ai_action_into_ai_success(
     assert detail["status"] == "AWAITING_APPROVAL"
     assert [item["runbook_id"] for item in detail["recommendations"]] == ["RUNBOOK_EC2_ISOLATE"]
     assert detail["analysis_result"]["status"] == expected_analysis
-    if analysis_case in {"ipv6", "nacl_unavailable"}:
+    assert detail["analysis_result"]["no_action_reason"] == (
+        "SOURCE_ADDRESS_UNSUPPORTED" if analysis_case == "ipv6" else None
+    )
+    if analysis_case == "nacl_unavailable":
         assert client.sent == []
+    if analysis_case == "ipv6":
+        assert len(client.sent) == 1
     incident = db.get(models.Incident, incident_id)
     assert incident.agent_wait_started_at is None
     assert incident.response_deadline_at is None
@@ -373,23 +381,37 @@ def test_protected_guardduty_gets_approval_only_without_claiming_an_automatic_sk
         return _passing_precheck(None)
 
     monkeypatch.setattr(workflows.executor, "precheck", precheck)
-    client = _secops_client(db, incident.incident_id)
-    assert _cycle(db, client).errored == 0
-    assert client.sent == []
-    response = client_pg.get(f"/api/v1/incidents/{incident.incident_id}")
-    assert response.status_code == 200
-    detail = response.json()
+    client = _diagnosis_client()
     if suspended_before_analysis:
-        assert detail["status"] == "FAILED"
+        # 정지 테넌트에는 새 분석을 시작하지 않는다(ADR-0012 §3 ①) — 모델 호출도, 분석 뒤에 오는
+        # 서버 격리 후보(승인 권한)도 없다. 분석은 대기 그대로 남는다
+        report = _cycle(db, client)
+        assert (report.scanned, report.claimed, report.errored) == (0, 0, 0)
+        assert client.sent == []
+        response = client_pg.get(f"/api/v1/incidents/{incident.incident_id}")
+        assert response.status_code == 200
+        detail = response.json()
+        assert (detail["status"], detail["analysis_result"]["status"]) == ("ANALYZING", "PENDING")
         assert detail["recommendations"] == []
-        assert detail["analysis_result"]["status"] == "NO_ACTION_AVAILABLE"
         assert checked == []
         assert _executions(db, incident.incident_id) == []
         assert events_repo.list_by_incident(db, incident.incident_id) == []
-        return
+        # 재개하면 대기하던 분석이 그때 돌고, 정지 없던 건과 같은 승인 전용 경로를 밟는다(아래 단언)
+        assert tenants_repo.resume_tenant(
+            db, tenant_id, result=TenantVerificationResult.OK, reason_code=None, now=datetime.now(UTC),
+        )
+        db.commit()
+    assert _cycle(db, client).errored == 0
+    # GuardDuty는 AI 조치 메뉴가 없다 — 진단 호출 1회뿐이고 격리 후보는 서버 공급 그대로다
+    assert len(client.sent) == 1
+    response = client_pg.get(f"/api/v1/incidents/{incident.incident_id}")
+    assert response.status_code == 200
+    detail = response.json()
+    assert (detail["analysis_result"]["status"], detail["analysis_result"]["no_action_reason"]) == (
+        "NO_PROPOSAL", "NO_ACTION_AVAILABLE",
+    )
     assert detail["status"] == "AWAITING_APPROVAL"
     assert [item["runbook_id"] for item in detail["recommendations"]] == ["RUNBOOK_EC2_ISOLATE"]
-    assert detail["analysis_result"]["status"] == "NO_ACTION_AVAILABLE"
     if severity == 5.0:
         assert detail["auto_isolation_block"] == "THREAT_TYPE_NOT_ELIGIBLE"
         assert db.get(models.Incident, incident.incident_id).response_deadline_at is None

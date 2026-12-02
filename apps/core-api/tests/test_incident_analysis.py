@@ -135,6 +135,7 @@ def test_unknown_evaluation_is_not_reported_as_no_proposal(
     for item in (listed, data):
         assert item["analysis_result"] == {
             "status": "UNAVAILABLE", "guardrail_rejections": [], "failure_reason": None,
+            "no_action_reason": None,
         }
         assert item["status"] == status.value
         assert item["initial_risk_level"] == initial_risk.value
@@ -164,15 +165,46 @@ def test_unknown_stored_failure_reason_is_read_as_null_without_breaking_the_list
     by_id = {item["incident_id"]: item["analysis_result"] for item in listing.json()["items"]}
     assert by_id[incident.incident_id] == {
         "status": "FAILED", "guardrail_rejections": [], "failure_reason": None,
+        "no_action_reason": None,
     }
     assert by_id[known.incident_id] == {
         "status": "FAILED", "guardrail_rejections": [], "failure_reason": "MODEL_UNAVAILABLE",
+        "no_action_reason": None,
     }
     detail = client_pg.get(f"/api/v1/incidents/{incident.incident_id}")
     assert detail.status_code == 200
     assert detail.json()["analysis_result"] == by_id[incident.incident_id]
     db.refresh(incident)
     assert incident.agent_failure_reason == "SOMETHING_NEW"  # 저장값은 그대로, 공개만 하지 않는다
+
+
+@pytest.mark.parametrize("invocation, failure, stored, expected", [
+    # 진단 결과와 진단 실패는 저장된 이유를 그대로 싣는다 — 조회가 근거에서 다시 계산하지 않는다
+    (AgentInvocationStatus.NO_PROPOSAL, None, "NACL_TARGET_UNAVAILABLE",
+     {"status": "NO_PROPOSAL", "failure_reason": None, "no_action_reason": "NACL_TARGET_UNAVAILABLE"}),
+    (AgentInvocationStatus.FAILED, "MODEL_REFUSAL", "SOURCE_ADDRESS_UNSUPPORTED",
+     {"status": "FAILED", "failure_reason": "MODEL_REFUSAL", "no_action_reason": "SOURCE_ADDRESS_UNSUPPORTED"}),
+    # 이 판이 모르는 이유는 공개하지 않는다
+    (AgentInvocationStatus.NO_PROPOSAL, None, "SOMETHING_NEW",
+     {"status": "NO_PROPOSAL", "failure_reason": None, "no_action_reason": None}),
+    # 진단 도입 전 기록 — 이유 칸 없이 실패 사유로 조치 없음을 읽는다
+    (AgentInvocationStatus.FAILED, "NO_ACTION_AVAILABLE", None,
+     {"status": "NO_ACTION_AVAILABLE", "failure_reason": "NO_ACTION_AVAILABLE", "no_action_reason": None}),
+])
+def test_stored_no_action_reason_is_read_back_as_recorded(
+    db, client_pg, make_incident, invocation, failure, stored, expected,
+):
+    incident = make_incident(db, status=(IncidentStatus.FAILED if invocation is AgentInvocationStatus.FAILED
+                                         else IncidentStatus.AWAITING_CLOSURE))
+    incident.agent_invocation_status = invocation
+    incident.agent_failure_reason = failure
+    incident.agent_no_action_reason = stored
+    db.flush()
+    detail = client_pg.get(f"/api/v1/incidents/{incident.incident_id}").json()["analysis_result"]
+    assert detail == {**expected, "guardrail_rejections": []}
+    [listed] = [item["analysis_result"] for item in client_pg.get("/api/v1/incidents").json()["items"]
+                if item["incident_id"] == incident.incident_id]
+    assert listed == detail
 
 
 def test_analysis_listing_has_constant_query_count(db, client_pg, make_incident, make_candidate):

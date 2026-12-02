@@ -1,0 +1,1457 @@
+{
+  "description": "Synthetic no-action diagnosis scenarios D01-D06. Intake snapshots are explicit synthetic/real-shaped fixtures, not AWS collection results; graph_input is frozen from the production assembler and re-checked on load.",
+  "cases": [
+    {
+      "case_id": "D01",
+      "title": "GuardDuty 탐지 · 수집된 EC2 · 조치 없음",
+      "evaluation_role": "diagnosis_scenario",
+      "expected_no_action_reason": "NO_ACTION_AVAILABLE",
+      "source": {
+        "kind": "guardduty_finding",
+        "account_id": "123456789012",
+        "region": "ap-northeast-2",
+        "finding": {
+          "Id": "f0a1b2c3d4e5f60000000000000d0001",
+          "AccountId": "123456789012",
+          "Region": "ap-northeast-2",
+          "Type": "UnauthorizedAccess:EC2/SSHBruteForce",
+          "Severity": 5.0,
+          "Arn": "arn:aws:guardduty:ap-northeast-2:123456789012:detector/d0a1b2c3d4e5f6000000000000000001/finding/f0a1b2c3d4e5f60000000000000d0001",
+          "CreatedAt": "2026-08-19T06:20:00Z",
+          "UpdatedAt": "2026-08-19T06:30:00Z",
+          "Service": {
+            "EventFirstSeen": "2026-08-19T06:20:00Z",
+            "EventLastSeen": "2026-08-19T06:30:00Z"
+          },
+          "Resource": {
+            "ResourceType": "Instance",
+            "InstanceDetails": {
+              "InstanceId": "i-0a1b2c3d4e5f00001"
+            }
+          }
+        }
+      },
+      "ids": {
+        "incident_id": "2f0f07cc-95c7-518b-9e8a-c606bd2541a0",
+        "threat_event_id": "86eaa613-1ebb-5b10-bf79-e3fc961cb39d",
+        "evidence_id": "9fee16c9-f117-5d6c-b99a-c9c49fcbcd7a"
+      },
+      "collected_at": "2026-08-19T06:30:01Z",
+      "context": {
+        "version": "mvp-mock-v1",
+        "captured_at": "2026-08-19T06:30:05Z",
+        "target_status": "available",
+        "target": {
+          "collection_run_id": "c04d7179-4e31-5492-8dd0-9dc3d9fe2a10",
+          "asset": {
+            "arn": "arn:aws:ec2:ap-northeast-2:123456789012:instance/i-0a1b2c3d4e5f00001",
+            "resource_id": "i-0a1b2c3d4e5f00001",
+            "asset_type": "EC2",
+            "resource_role": "PRIMARY",
+            "name": "golden-ec2-idle-boundary",
+            "account_id": "123456789012",
+            "region": "ap-northeast-2",
+            "state": "running",
+            "spec": {
+              "instance_type": "t3.xlarge",
+              "availability_zone": "ap-northeast-2a",
+              "vpc_id": "vpc-0a1b2c3d4e5f0f001",
+              "subnet_id": "subnet-0a1b2c3d4e5f0f001",
+              "private_ip": "10.0.1.11",
+              "tags": {
+                "Name": "golden-ec2-idle-boundary",
+                "Environment": "staging",
+                "Owner": "qa"
+              }
+            },
+            "relationships": [
+              {
+                "relation_type": "PROTECTED_BY",
+                "target_arn": "arn:aws:ec2:ap-northeast-2:123456789012:network-acl/acl-0a1b2c3d4e5f00001"
+              },
+              {
+                "relation_type": "SECURED_BY",
+                "target_arn": "arn:aws:ec2:ap-northeast-2:123456789012:security-group/sg-0a1b2c3d4e5f00001"
+              }
+            ],
+            "evaluation_status": "PENDING",
+            "health_score": null,
+            "verdict": null,
+            "skip_reason_code": null,
+            "collected_at": "2026-08-19T06:00:00Z"
+          }
+        },
+        "related_assets": [
+          {
+            "collection_run_id": "c04d7179-4e31-5492-8dd0-9dc3d9fe2a10",
+            "asset": {
+              "arn": "arn:aws:ec2:ap-northeast-2:123456789012:network-acl/acl-0a1b2c3d4e5f00001",
+              "resource_id": "acl-0a1b2c3d4e5f00001",
+              "asset_type": "NACL",
+              "resource_role": "RUNBOOK_SUPPORT",
+              "name": null,
+              "account_id": "123456789012",
+              "region": "ap-northeast-2",
+              "state": null,
+              "spec": {
+                "vpc_id": null,
+                "is_default": false,
+                "associated_subnet_ids": [
+                  "subnet-0a1b2c3d4e5f0f001"
+                ]
+              },
+              "relationships": [],
+              "evaluation_status": "NOT_APPLICABLE",
+              "health_score": null,
+              "verdict": null,
+              "skip_reason_code": null,
+              "collected_at": "2026-08-19T06:00:00Z"
+            }
+          },
+          {
+            "collection_run_id": "c04d7179-4e31-5492-8dd0-9dc3d9fe2a10",
+            "asset": {
+              "arn": "arn:aws:ec2:ap-northeast-2:123456789012:security-group/sg-0a1b2c3d4e5f00001",
+              "resource_id": "sg-0a1b2c3d4e5f00001",
+              "asset_type": "SG",
+              "resource_role": "PRIMARY",
+              "name": null,
+              "account_id": "123456789012",
+              "region": "ap-northeast-2",
+              "state": null,
+              "spec": {
+                "description": null,
+                "vpc_id": null,
+                "attached": true,
+                "open_to_world": []
+              },
+              "relationships": [],
+              "evaluation_status": "PENDING",
+              "health_score": null,
+              "verdict": null,
+              "skip_reason_code": null,
+              "collected_at": "2026-08-19T06:00:00Z"
+            }
+          }
+        ],
+        "relation_issues": []
+      },
+      "provenance": {
+        "synthetic": true,
+        "note": "EC2 target reused from C01 inventory snapshot; finding is a minimal synthetic GetFindings shape without activity facts."
+      },
+      "graph_input": {
+        "domain": "SECOPS",
+        "incident_id": "2f0f07cc-95c7-518b-9e8a-c606bd2541a0",
+        "asset_context": {
+          "arn": "arn:aws:ec2:ap-northeast-2:123456789012:instance/i-0a1b2c3d4e5f00001",
+          "resource_id": "i-0a1b2c3d4e5f00001",
+          "asset_type": "EC2",
+          "resource_role": "PRIMARY",
+          "name": "golden-ec2-idle-boundary",
+          "account_id": "123456789012",
+          "region": "ap-northeast-2",
+          "state": "running",
+          "spec": {
+            "instance_type": "t3.xlarge",
+            "availability_zone": "ap-northeast-2a",
+            "vpc_id": "vpc-0a1b2c3d4e5f0f001",
+            "subnet_id": "subnet-0a1b2c3d4e5f0f001",
+            "private_ip": "10.0.1.11",
+            "tags": {
+              "Name": "golden-ec2-idle-boundary",
+              "Environment": "staging",
+              "Owner": "qa"
+            }
+          },
+          "relationships": [
+            {
+              "relation_type": "PROTECTED_BY",
+              "target_arn": "arn:aws:ec2:ap-northeast-2:123456789012:network-acl/acl-0a1b2c3d4e5f00001"
+            },
+            {
+              "relation_type": "SECURED_BY",
+              "target_arn": "arn:aws:ec2:ap-northeast-2:123456789012:security-group/sg-0a1b2c3d4e5f00001"
+            }
+          ],
+          "evaluation_status": "PENDING",
+          "health_score": null,
+          "verdict": null,
+          "skip_reason_code": null,
+          "collected_at": "2026-08-19T06:00:00Z"
+        },
+        "initial_risk": {
+          "threat_event_id": "86eaa613-1ebb-5b10-bf79-e3fc961cb39d",
+          "initial_risk_level": "MEDIUM",
+          "response_mode": "AGENT_WAIT",
+          "reason_codes": [
+            "RISK_GUARDDUTY_FINDING"
+          ]
+        },
+        "current_rule_risk_basis": null,
+        "evidences": [
+          {
+            "evidence_id": "9fee16c9-f117-5d6c-b99a-c9c49fcbcd7a",
+            "evidence_type": "THREAT",
+            "content": {
+              "event": {
+                "threat_event_id": "86eaa613-1ebb-5b10-bf79-e3fc961cb39d",
+                "source_event_id": "f0a1b2c3d4e5f60000000000000d0001",
+                "event_type": "GUARDDUTY_FINDING",
+                "target_arn": "arn:aws:ec2:ap-northeast-2:123456789012:instance/i-0a1b2c3d4e5f00001",
+                "occurred_at": "2026-08-19T06:20:00Z",
+                "payload": {
+                  "finding_id": "f0a1b2c3d4e5f60000000000000d0001",
+                  "finding_type": "UnauthorizedAccess:EC2/SSHBruteForce",
+                  "severity": 5.0,
+                  "resource_type": "Instance",
+                  "region": "ap-northeast-2",
+                  "finding_region": "ap-northeast-2",
+                  "first_seen_at": "2026-08-19T06:20:00Z",
+                  "last_seen_at": "2026-08-19T06:30:00Z",
+                  "activity": {
+                    "resource_role": {
+                      "status": "ABSENT",
+                      "value": null,
+                      "source_value": null
+                    },
+                    "action_type": {
+                      "status": "ABSENT",
+                      "value": null,
+                      "source_value": null
+                    },
+                    "connection_direction": {
+                      "status": "ABSENT",
+                      "value": null,
+                      "source_value": null
+                    },
+                    "remote_ip": {
+                      "status": "ABSENT",
+                      "value": null,
+                      "source_value": null
+                    },
+                    "blocked": {
+                      "status": "ABSENT",
+                      "value": null,
+                      "source_value": null
+                    }
+                  }
+                },
+                "deduplication_key": "GUARDDUTY_FINDING|a804c4d1edf1e64a7195df9a4d596eaa2a07cc11e042442fc6fab23c6d6276a3",
+                "collected_at": "2026-08-19T06:30:01Z"
+              },
+              "context": {
+                "version": "mvp-mock-v1",
+                "captured_at": "2026-08-19T06:30:05Z",
+                "target_status": "available",
+                "target": {
+                  "collection_run_id": "c04d7179-4e31-5492-8dd0-9dc3d9fe2a10",
+                  "asset": {
+                    "arn": "arn:aws:ec2:ap-northeast-2:123456789012:instance/i-0a1b2c3d4e5f00001",
+                    "resource_id": "i-0a1b2c3d4e5f00001",
+                    "asset_type": "EC2",
+                    "resource_role": "PRIMARY",
+                    "name": "golden-ec2-idle-boundary",
+                    "account_id": "123456789012",
+                    "region": "ap-northeast-2",
+                    "state": "running",
+                    "spec": {
+                      "instance_type": "t3.xlarge",
+                      "availability_zone": "ap-northeast-2a",
+                      "vpc_id": "vpc-0a1b2c3d4e5f0f001",
+                      "subnet_id": "subnet-0a1b2c3d4e5f0f001",
+                      "private_ip": "10.0.1.11",
+                      "tags": {
+                        "Name": "golden-ec2-idle-boundary",
+                        "Environment": "staging",
+                        "Owner": "qa"
+                      }
+                    },
+                    "relationships": [
+                      {
+                        "relation_type": "PROTECTED_BY",
+                        "target_arn": "arn:aws:ec2:ap-northeast-2:123456789012:network-acl/acl-0a1b2c3d4e5f00001"
+                      },
+                      {
+                        "relation_type": "SECURED_BY",
+                        "target_arn": "arn:aws:ec2:ap-northeast-2:123456789012:security-group/sg-0a1b2c3d4e5f00001"
+                      }
+                    ],
+                    "evaluation_status": "PENDING",
+                    "health_score": null,
+                    "verdict": null,
+                    "skip_reason_code": null,
+                    "collected_at": "2026-08-19T06:00:00Z"
+                  }
+                },
+                "related_assets": [
+                  {
+                    "collection_run_id": "c04d7179-4e31-5492-8dd0-9dc3d9fe2a10",
+                    "asset": {
+                      "arn": "arn:aws:ec2:ap-northeast-2:123456789012:network-acl/acl-0a1b2c3d4e5f00001",
+                      "resource_id": "acl-0a1b2c3d4e5f00001",
+                      "asset_type": "NACL",
+                      "resource_role": "RUNBOOK_SUPPORT",
+                      "name": null,
+                      "account_id": "123456789012",
+                      "region": "ap-northeast-2",
+                      "state": null,
+                      "spec": {
+                        "vpc_id": null,
+                        "is_default": false,
+                        "associated_subnet_ids": [
+                          "subnet-0a1b2c3d4e5f0f001"
+                        ]
+                      },
+                      "relationships": [],
+                      "evaluation_status": "NOT_APPLICABLE",
+                      "health_score": null,
+                      "verdict": null,
+                      "skip_reason_code": null,
+                      "collected_at": "2026-08-19T06:00:00Z"
+                    }
+                  },
+                  {
+                    "collection_run_id": "c04d7179-4e31-5492-8dd0-9dc3d9fe2a10",
+                    "asset": {
+                      "arn": "arn:aws:ec2:ap-northeast-2:123456789012:security-group/sg-0a1b2c3d4e5f00001",
+                      "resource_id": "sg-0a1b2c3d4e5f00001",
+                      "asset_type": "SG",
+                      "resource_role": "PRIMARY",
+                      "name": null,
+                      "account_id": "123456789012",
+                      "region": "ap-northeast-2",
+                      "state": null,
+                      "spec": {
+                        "description": null,
+                        "vpc_id": null,
+                        "attached": true,
+                        "open_to_world": [],
+                        "tags": {}
+                      },
+                      "relationships": [],
+                      "evaluation_status": "PENDING",
+                      "health_score": null,
+                      "verdict": null,
+                      "skip_reason_code": null,
+                      "collected_at": "2026-08-19T06:00:00Z"
+                    }
+                  }
+                ],
+                "relation_issues": [],
+                "log_evidence": null
+              }
+            }
+          }
+        ],
+        "isolation_execution": null,
+        "capabilities": [],
+        "no_action_reason": "NO_ACTION_AVAILABLE"
+      }
+    },
+    {
+      "case_id": "D02",
+      "title": "GuardDuty 탐지 · 인벤토리 밖 EC2 · 대상 사본 없음",
+      "evaluation_role": "diagnosis_scenario",
+      "expected_no_action_reason": "NO_ACTION_AVAILABLE",
+      "source": {
+        "kind": "guardduty_finding",
+        "account_id": "123456789012",
+        "region": "ap-northeast-2",
+        "finding": {
+          "Id": "f0a1b2c3d4e5f60000000000000d0002",
+          "AccountId": "123456789012",
+          "Region": "ap-northeast-2",
+          "Type": "UnauthorizedAccess:EC2/SSHBruteForce",
+          "Severity": 5.0,
+          "Arn": "arn:aws:guardduty:ap-northeast-2:123456789012:detector/d0a1b2c3d4e5f6000000000000000001/finding/f0a1b2c3d4e5f60000000000000d0002",
+          "CreatedAt": "2026-08-19T06:20:00Z",
+          "UpdatedAt": "2026-08-19T06:30:00Z",
+          "Service": {
+            "EventFirstSeen": "2026-08-19T06:20:00Z",
+            "EventLastSeen": "2026-08-19T06:30:00Z"
+          },
+          "Resource": {
+            "ResourceType": "Instance",
+            "InstanceDetails": {
+              "InstanceId": "i-0a1b2c3d4e5f0ffff"
+            }
+          }
+        }
+      },
+      "ids": {
+        "incident_id": "b25b8431-a9b5-5348-bce3-98a132cfb79f",
+        "threat_event_id": "5b347601-506f-5252-b3dd-122dca04d642",
+        "evidence_id": "92dfb1ff-5379-5f95-9597-853208128501"
+      },
+      "collected_at": "2026-08-19T06:30:01Z",
+      "context": {
+        "version": "mvp-mock-v1",
+        "captured_at": "2026-08-19T06:30:05Z",
+        "target_status": "not_collected",
+        "target": null,
+        "related_assets": [],
+        "relation_issues": []
+      },
+      "provenance": {
+        "synthetic": true,
+        "note": "GuardDuty Instance finding for an instance absent from every frozen inventory; the normalizer targets that EC2 ARN and intake records target_status=not_collected without a target, as secops_context._unavailable does for an unknown ARN. Finding is a minimal synthetic GetFindings shape without activity facts."
+      },
+      "graph_input": {
+        "domain": "SECOPS",
+        "incident_id": "b25b8431-a9b5-5348-bce3-98a132cfb79f",
+        "asset_context": null,
+        "initial_risk": {
+          "threat_event_id": "5b347601-506f-5252-b3dd-122dca04d642",
+          "initial_risk_level": "MEDIUM",
+          "response_mode": "AGENT_WAIT",
+          "reason_codes": [
+            "RISK_GUARDDUTY_FINDING"
+          ]
+        },
+        "current_rule_risk_basis": null,
+        "evidences": [
+          {
+            "evidence_id": "92dfb1ff-5379-5f95-9597-853208128501",
+            "evidence_type": "THREAT",
+            "content": {
+              "event": {
+                "threat_event_id": "5b347601-506f-5252-b3dd-122dca04d642",
+                "source_event_id": "f0a1b2c3d4e5f60000000000000d0002",
+                "event_type": "GUARDDUTY_FINDING",
+                "target_arn": "arn:aws:ec2:ap-northeast-2:123456789012:instance/i-0a1b2c3d4e5f0ffff",
+                "occurred_at": "2026-08-19T06:20:00Z",
+                "payload": {
+                  "finding_id": "f0a1b2c3d4e5f60000000000000d0002",
+                  "finding_type": "UnauthorizedAccess:EC2/SSHBruteForce",
+                  "severity": 5.0,
+                  "resource_type": "Instance",
+                  "region": "ap-northeast-2",
+                  "finding_region": "ap-northeast-2",
+                  "first_seen_at": "2026-08-19T06:20:00Z",
+                  "last_seen_at": "2026-08-19T06:30:00Z",
+                  "activity": {
+                    "resource_role": {
+                      "status": "ABSENT",
+                      "value": null,
+                      "source_value": null
+                    },
+                    "action_type": {
+                      "status": "ABSENT",
+                      "value": null,
+                      "source_value": null
+                    },
+                    "connection_direction": {
+                      "status": "ABSENT",
+                      "value": null,
+                      "source_value": null
+                    },
+                    "remote_ip": {
+                      "status": "ABSENT",
+                      "value": null,
+                      "source_value": null
+                    },
+                    "blocked": {
+                      "status": "ABSENT",
+                      "value": null,
+                      "source_value": null
+                    }
+                  }
+                },
+                "deduplication_key": "GUARDDUTY_FINDING|f5d00410a9448119926b46763cec06315689c03230827a113387f4c585539814",
+                "collected_at": "2026-08-19T06:30:01Z"
+              },
+              "context": {
+                "version": "mvp-mock-v1",
+                "captured_at": "2026-08-19T06:30:05Z",
+                "target_status": "not_collected",
+                "target": null,
+                "related_assets": [],
+                "relation_issues": [],
+                "log_evidence": null
+              }
+            }
+          }
+        ],
+        "isolation_execution": null,
+        "capabilities": [],
+        "no_action_reason": "NO_ACTION_AVAILABLE"
+      }
+    },
+    {
+      "case_id": "D03",
+      "title": "GuardDuty IAM 탐지 · 탐지 ARN 대상 · 대상 사본 없음",
+      "evaluation_role": "diagnosis_scenario",
+      "expected_no_action_reason": "NO_ACTION_AVAILABLE",
+      "source": {
+        "kind": "guardduty_finding",
+        "account_id": "123456789012",
+        "region": "ap-northeast-2",
+        "finding": {
+          "Id": "f0a1b2c3d4e5f60000000000000d0003",
+          "AccountId": "123456789012",
+          "Region": "ap-northeast-2",
+          "Type": "Recon:IAMUser/MaliciousIPCaller",
+          "Severity": 5.0,
+          "Arn": "arn:aws:guardduty:ap-northeast-2:123456789012:detector/d0a1b2c3d4e5f6000000000000000001/finding/f0a1b2c3d4e5f60000000000000d0003",
+          "CreatedAt": "2026-08-19T06:20:00Z",
+          "UpdatedAt": "2026-08-19T06:30:00Z",
+          "Service": {
+            "EventFirstSeen": "2026-08-19T06:20:00Z",
+            "EventLastSeen": "2026-08-19T06:30:00Z"
+          },
+          "Resource": {
+            "ResourceType": "AccessKey"
+          }
+        }
+      },
+      "ids": {
+        "incident_id": "200a630c-fbe5-551e-9cdd-3fec89d558f9",
+        "threat_event_id": "61d4bcb1-2e92-563a-ae63-c9afc8eddca7",
+        "evidence_id": "eb44d973-793b-5a6a-80b1-eee1d573ae4c"
+      },
+      "collected_at": "2026-08-19T06:30:01Z",
+      "context": {
+        "version": "mvp-mock-v1",
+        "captured_at": "2026-08-19T06:30:05Z",
+        "target_status": "not_collected",
+        "target": null,
+        "related_assets": [],
+        "relation_issues": []
+      },
+      "provenance": {
+        "synthetic": true,
+        "note": "Non-Instance finding: normalizer targets the finding ARN, which no inventory snapshot holds; intake records not_collected."
+      },
+      "graph_input": {
+        "domain": "SECOPS",
+        "incident_id": "200a630c-fbe5-551e-9cdd-3fec89d558f9",
+        "asset_context": null,
+        "initial_risk": {
+          "threat_event_id": "61d4bcb1-2e92-563a-ae63-c9afc8eddca7",
+          "initial_risk_level": "MEDIUM",
+          "response_mode": "AGENT_WAIT",
+          "reason_codes": [
+            "RISK_GUARDDUTY_FINDING"
+          ]
+        },
+        "current_rule_risk_basis": null,
+        "evidences": [
+          {
+            "evidence_id": "eb44d973-793b-5a6a-80b1-eee1d573ae4c",
+            "evidence_type": "THREAT",
+            "content": {
+              "event": {
+                "threat_event_id": "61d4bcb1-2e92-563a-ae63-c9afc8eddca7",
+                "source_event_id": "f0a1b2c3d4e5f60000000000000d0003",
+                "event_type": "GUARDDUTY_FINDING",
+                "target_arn": "arn:aws:guardduty:ap-northeast-2:123456789012:detector/d0a1b2c3d4e5f6000000000000000001/finding/f0a1b2c3d4e5f60000000000000d0003",
+                "occurred_at": "2026-08-19T06:20:00Z",
+                "payload": {
+                  "finding_id": "f0a1b2c3d4e5f60000000000000d0003",
+                  "finding_type": "Recon:IAMUser/MaliciousIPCaller",
+                  "severity": 5.0,
+                  "resource_type": "AccessKey",
+                  "region": "ap-northeast-2",
+                  "finding_region": "ap-northeast-2",
+                  "first_seen_at": "2026-08-19T06:20:00Z",
+                  "last_seen_at": "2026-08-19T06:30:00Z",
+                  "activity": {
+                    "resource_role": {
+                      "status": "ABSENT",
+                      "value": null,
+                      "source_value": null
+                    },
+                    "action_type": {
+                      "status": "ABSENT",
+                      "value": null,
+                      "source_value": null
+                    },
+                    "connection_direction": {
+                      "status": "ABSENT",
+                      "value": null,
+                      "source_value": null
+                    },
+                    "remote_ip": {
+                      "status": "ABSENT",
+                      "value": null,
+                      "source_value": null
+                    },
+                    "blocked": {
+                      "status": "ABSENT",
+                      "value": null,
+                      "source_value": null
+                    }
+                  }
+                },
+                "deduplication_key": "GUARDDUTY_FINDING|ea8cc60000b135e9b5c878f7ed001a0d94e2aad0c528fe4041ae0cef73de3afd",
+                "collected_at": "2026-08-19T06:30:01Z"
+              },
+              "context": {
+                "version": "mvp-mock-v1",
+                "captured_at": "2026-08-19T06:30:05Z",
+                "target_status": "not_collected",
+                "target": null,
+                "related_assets": [],
+                "relation_issues": [],
+                "log_evidence": null
+              }
+            }
+          }
+        ],
+        "isolation_execution": null,
+        "capabilities": [],
+        "no_action_reason": "NO_ACTION_AVAILABLE"
+      }
+    },
+    {
+      "case_id": "D04",
+      "title": "OPEN_IP 0.0.0.0/0 tcp 22 · 수집된 SG · 조치 없음",
+      "evaluation_role": "diagnosis_scenario",
+      "expected_no_action_reason": "NO_ACTION_AVAILABLE",
+      "source": {
+        "kind": "mock_observation",
+        "observation": {
+          "event_id": "evt-open-ip-001",
+          "event_type": "OPEN_IP",
+          "target_arn": "arn:aws:ec2:ap-northeast-2:123456789012:security-group/sg-0a1b2c3d4e5f00005",
+          "occurred_at": "2026-08-19T06:10:00Z",
+          "protocol": "tcp",
+          "from_port": 22,
+          "to_port": 22,
+          "source_cidr": "0.0.0.0/0"
+        }
+      },
+      "ids": {
+        "incident_id": "051fd30c-b33a-542d-9eef-7e0cf0968ecd",
+        "threat_event_id": "d9186d6a-dcdf-543e-9b32-42217799dddd",
+        "evidence_id": "1a107939-8c3f-52a8-8174-6b504f910bba"
+      },
+      "collected_at": "2026-08-19T06:10:01Z",
+      "context": {
+        "version": "mvp-mock-v1",
+        "captured_at": "2026-08-19T06:10:05Z",
+        "target_status": "available",
+        "target": {
+          "collection_run_id": "c04d7179-4e31-5492-8dd0-9dc3d9fe2a10",
+          "asset": {
+            "arn": "arn:aws:ec2:ap-northeast-2:123456789012:security-group/sg-0a1b2c3d4e5f00005",
+            "resource_id": "sg-0a1b2c3d4e5f00005",
+            "asset_type": "SG",
+            "resource_role": "PRIMARY",
+            "name": null,
+            "account_id": "123456789012",
+            "region": "ap-northeast-2",
+            "state": null,
+            "spec": {
+              "description": null,
+              "vpc_id": null,
+              "attached": true,
+              "open_to_world": [
+                {
+                  "protocol": "tcp",
+                  "from_port": 22,
+                  "to_port": 22,
+                  "ipv6": false
+                }
+              ]
+            },
+            "relationships": [],
+            "evaluation_status": "PENDING",
+            "health_score": null,
+            "verdict": null,
+            "skip_reason_code": null,
+            "collected_at": "2026-08-19T06:00:00Z"
+          }
+        },
+        "related_assets": [],
+        "relation_issues": []
+      },
+      "provenance": {
+        "synthetic": true,
+        "note": "Observation is Golden evt_open_ip_001; the SG snapshot is a synthetic minimal snapshot consistent with that observation."
+      },
+      "graph_input": {
+        "domain": "SECOPS",
+        "incident_id": "051fd30c-b33a-542d-9eef-7e0cf0968ecd",
+        "asset_context": {
+          "arn": "arn:aws:ec2:ap-northeast-2:123456789012:security-group/sg-0a1b2c3d4e5f00005",
+          "resource_id": "sg-0a1b2c3d4e5f00005",
+          "asset_type": "SG",
+          "resource_role": "PRIMARY",
+          "name": null,
+          "account_id": "123456789012",
+          "region": "ap-northeast-2",
+          "state": null,
+          "spec": {
+            "description": null,
+            "vpc_id": null,
+            "attached": true,
+            "open_to_world": [
+              {
+                "protocol": "tcp",
+                "from_port": 22,
+                "to_port": 22,
+                "ipv6": false
+              }
+            ],
+            "tags": {}
+          },
+          "relationships": [],
+          "evaluation_status": "PENDING",
+          "health_score": null,
+          "verdict": null,
+          "skip_reason_code": null,
+          "collected_at": "2026-08-19T06:00:00Z"
+        },
+        "initial_risk": {
+          "threat_event_id": "d9186d6a-dcdf-543e-9b32-42217799dddd",
+          "initial_risk_level": "MEDIUM",
+          "response_mode": "AGENT_WAIT",
+          "reason_codes": [
+            "RISK_OPEN_INGRESS_WORLD",
+            "RISK_SENSITIVE_PORT_EXPOSED"
+          ]
+        },
+        "current_rule_risk_basis": null,
+        "evidences": [
+          {
+            "evidence_id": "1a107939-8c3f-52a8-8174-6b504f910bba",
+            "evidence_type": "THREAT",
+            "content": {
+              "event": {
+                "threat_event_id": "d9186d6a-dcdf-543e-9b32-42217799dddd",
+                "source_event_id": "evt-open-ip-001",
+                "event_type": "OPEN_IP",
+                "target_arn": "arn:aws:ec2:ap-northeast-2:123456789012:security-group/sg-0a1b2c3d4e5f00005",
+                "occurred_at": "2026-08-19T06:10:00Z",
+                "payload": {
+                  "protocol": "tcp",
+                  "from_port": 22,
+                  "to_port": 22,
+                  "source_cidr": "0.0.0.0/0"
+                },
+                "deduplication_key": "OPEN_IP|c84813840ab809a1892dba4960aac4c8428b97513955f02c1e2f5309a44e3b6e",
+                "collected_at": "2026-08-19T06:10:01Z"
+              },
+              "context": {
+                "version": "mvp-mock-v1",
+                "captured_at": "2026-08-19T06:10:05Z",
+                "target_status": "available",
+                "target": {
+                  "collection_run_id": "c04d7179-4e31-5492-8dd0-9dc3d9fe2a10",
+                  "asset": {
+                    "arn": "arn:aws:ec2:ap-northeast-2:123456789012:security-group/sg-0a1b2c3d4e5f00005",
+                    "resource_id": "sg-0a1b2c3d4e5f00005",
+                    "asset_type": "SG",
+                    "resource_role": "PRIMARY",
+                    "name": null,
+                    "account_id": "123456789012",
+                    "region": "ap-northeast-2",
+                    "state": null,
+                    "spec": {
+                      "description": null,
+                      "vpc_id": null,
+                      "attached": true,
+                      "open_to_world": [
+                        {
+                          "protocol": "tcp",
+                          "from_port": 22,
+                          "to_port": 22,
+                          "ipv6": false
+                        }
+                      ],
+                      "tags": {}
+                    },
+                    "relationships": [],
+                    "evaluation_status": "PENDING",
+                    "health_score": null,
+                    "verdict": null,
+                    "skip_reason_code": null,
+                    "collected_at": "2026-08-19T06:00:00Z"
+                  }
+                },
+                "related_assets": [],
+                "relation_issues": [],
+                "log_evidence": null
+              }
+            }
+          }
+        ],
+        "isolation_execution": null,
+        "capabilities": [],
+        "no_action_reason": "NO_ACTION_AVAILABLE"
+      }
+    },
+    {
+      "case_id": "D05",
+      "title": "SSH 실패 120회 · IPv6 출발지 · 수집된 EC2",
+      "evaluation_role": "diagnosis_scenario",
+      "expected_no_action_reason": "SOURCE_ADDRESS_UNSUPPORTED",
+      "source": {
+        "kind": "mock_observation",
+        "observation": {
+          "event_id": "evt-diag-d05-ssh",
+          "event_type": "SSH_BRUTE_FORCE",
+          "target_arn": "arn:aws:ec2:ap-northeast-2:123456789012:instance/i-0a1b2c3d4e5f00001",
+          "source_ip": "2001:db8::10",
+          "occurred_at": "2026-08-19T06:30:00Z",
+          "failed_attempt_count": 120,
+          "window_seconds": 300
+        }
+      },
+      "ids": {
+        "incident_id": "fc6cadd4-b7f3-5faf-b864-0ab529a971ae",
+        "threat_event_id": "6b3e9c42-d18f-59b3-8710-25b19076d9d0",
+        "evidence_id": "e43e7149-3891-59ff-86db-03320227015a"
+      },
+      "collected_at": "2026-08-19T06:30:01Z",
+      "context": {
+        "version": "mvp-mock-v1",
+        "captured_at": "2026-08-19T06:30:05Z",
+        "target_status": "available",
+        "target": {
+          "collection_run_id": "c04d7179-4e31-5492-8dd0-9dc3d9fe2a10",
+          "asset": {
+            "arn": "arn:aws:ec2:ap-northeast-2:123456789012:instance/i-0a1b2c3d4e5f00001",
+            "resource_id": "i-0a1b2c3d4e5f00001",
+            "asset_type": "EC2",
+            "resource_role": "PRIMARY",
+            "name": "golden-ec2-idle-boundary",
+            "account_id": "123456789012",
+            "region": "ap-northeast-2",
+            "state": "running",
+            "spec": {
+              "instance_type": "t3.xlarge",
+              "availability_zone": "ap-northeast-2a",
+              "vpc_id": "vpc-0a1b2c3d4e5f0f001",
+              "subnet_id": "subnet-0a1b2c3d4e5f0f001",
+              "private_ip": "10.0.1.11",
+              "tags": {
+                "Name": "golden-ec2-idle-boundary",
+                "Environment": "staging",
+                "Owner": "qa"
+              }
+            },
+            "relationships": [
+              {
+                "relation_type": "PROTECTED_BY",
+                "target_arn": "arn:aws:ec2:ap-northeast-2:123456789012:network-acl/acl-0a1b2c3d4e5f00001"
+              },
+              {
+                "relation_type": "SECURED_BY",
+                "target_arn": "arn:aws:ec2:ap-northeast-2:123456789012:security-group/sg-0a1b2c3d4e5f00001"
+              }
+            ],
+            "evaluation_status": "PENDING",
+            "health_score": null,
+            "verdict": null,
+            "skip_reason_code": null,
+            "collected_at": "2026-08-19T06:00:00Z"
+          }
+        },
+        "related_assets": [
+          {
+            "collection_run_id": "c04d7179-4e31-5492-8dd0-9dc3d9fe2a10",
+            "asset": {
+              "arn": "arn:aws:ec2:ap-northeast-2:123456789012:network-acl/acl-0a1b2c3d4e5f00001",
+              "resource_id": "acl-0a1b2c3d4e5f00001",
+              "asset_type": "NACL",
+              "resource_role": "RUNBOOK_SUPPORT",
+              "name": null,
+              "account_id": "123456789012",
+              "region": "ap-northeast-2",
+              "state": null,
+              "spec": {
+                "vpc_id": null,
+                "is_default": false,
+                "associated_subnet_ids": [
+                  "subnet-0a1b2c3d4e5f0f001"
+                ]
+              },
+              "relationships": [],
+              "evaluation_status": "NOT_APPLICABLE",
+              "health_score": null,
+              "verdict": null,
+              "skip_reason_code": null,
+              "collected_at": "2026-08-19T06:00:00Z"
+            }
+          },
+          {
+            "collection_run_id": "c04d7179-4e31-5492-8dd0-9dc3d9fe2a10",
+            "asset": {
+              "arn": "arn:aws:ec2:ap-northeast-2:123456789012:security-group/sg-0a1b2c3d4e5f00001",
+              "resource_id": "sg-0a1b2c3d4e5f00001",
+              "asset_type": "SG",
+              "resource_role": "PRIMARY",
+              "name": null,
+              "account_id": "123456789012",
+              "region": "ap-northeast-2",
+              "state": null,
+              "spec": {
+                "description": null,
+                "vpc_id": null,
+                "attached": true,
+                "open_to_world": []
+              },
+              "relationships": [],
+              "evaluation_status": "PENDING",
+              "health_score": null,
+              "verdict": null,
+              "skip_reason_code": null,
+              "collected_at": "2026-08-19T06:00:00Z"
+            }
+          }
+        ],
+        "relation_issues": []
+      },
+      "provenance": {
+        "synthetic": true,
+        "note": "C01 observation with only the source replaced by an IPv6 documentation address; no log evidence attached because the log corpus is IPv4-only."
+      },
+      "graph_input": {
+        "domain": "SECOPS",
+        "incident_id": "fc6cadd4-b7f3-5faf-b864-0ab529a971ae",
+        "asset_context": {
+          "arn": "arn:aws:ec2:ap-northeast-2:123456789012:instance/i-0a1b2c3d4e5f00001",
+          "resource_id": "i-0a1b2c3d4e5f00001",
+          "asset_type": "EC2",
+          "resource_role": "PRIMARY",
+          "name": "golden-ec2-idle-boundary",
+          "account_id": "123456789012",
+          "region": "ap-northeast-2",
+          "state": "running",
+          "spec": {
+            "instance_type": "t3.xlarge",
+            "availability_zone": "ap-northeast-2a",
+            "vpc_id": "vpc-0a1b2c3d4e5f0f001",
+            "subnet_id": "subnet-0a1b2c3d4e5f0f001",
+            "private_ip": "10.0.1.11",
+            "tags": {
+              "Name": "golden-ec2-idle-boundary",
+              "Environment": "staging",
+              "Owner": "qa"
+            }
+          },
+          "relationships": [
+            {
+              "relation_type": "PROTECTED_BY",
+              "target_arn": "arn:aws:ec2:ap-northeast-2:123456789012:network-acl/acl-0a1b2c3d4e5f00001"
+            },
+            {
+              "relation_type": "SECURED_BY",
+              "target_arn": "arn:aws:ec2:ap-northeast-2:123456789012:security-group/sg-0a1b2c3d4e5f00001"
+            }
+          ],
+          "evaluation_status": "PENDING",
+          "health_score": null,
+          "verdict": null,
+          "skip_reason_code": null,
+          "collected_at": "2026-08-19T06:00:00Z"
+        },
+        "initial_risk": {
+          "threat_event_id": "6b3e9c42-d18f-59b3-8710-25b19076d9d0",
+          "initial_risk_level": "HIGH",
+          "response_mode": "PRE_MITIGATION_0_5S",
+          "reason_codes": [
+            "RISK_SSH_BRUTEFORCE"
+          ]
+        },
+        "current_rule_risk_basis": "COUNT_AND_RATE_MET",
+        "evidences": [
+          {
+            "evidence_id": "e43e7149-3891-59ff-86db-03320227015a",
+            "evidence_type": "THREAT",
+            "content": {
+              "event": {
+                "threat_event_id": "6b3e9c42-d18f-59b3-8710-25b19076d9d0",
+                "source_event_id": "evt-diag-d05-ssh",
+                "event_type": "SSH_BRUTE_FORCE",
+                "target_arn": "arn:aws:ec2:ap-northeast-2:123456789012:instance/i-0a1b2c3d4e5f00001",
+                "occurred_at": "2026-08-19T06:30:00Z",
+                "payload": {
+                  "source_ip": "2001:db8::10",
+                  "failed_attempt_count": 120,
+                  "window_seconds": 300
+                },
+                "deduplication_key": "SSH_BRUTE_FORCE|13a011380847eae5b1950d55d621d54c507400aa87aae7f0d8383738f091e83e",
+                "collected_at": "2026-08-19T06:30:01Z"
+              },
+              "context": {
+                "version": "mvp-mock-v1",
+                "captured_at": "2026-08-19T06:30:05Z",
+                "target_status": "available",
+                "target": {
+                  "collection_run_id": "c04d7179-4e31-5492-8dd0-9dc3d9fe2a10",
+                  "asset": {
+                    "arn": "arn:aws:ec2:ap-northeast-2:123456789012:instance/i-0a1b2c3d4e5f00001",
+                    "resource_id": "i-0a1b2c3d4e5f00001",
+                    "asset_type": "EC2",
+                    "resource_role": "PRIMARY",
+                    "name": "golden-ec2-idle-boundary",
+                    "account_id": "123456789012",
+                    "region": "ap-northeast-2",
+                    "state": "running",
+                    "spec": {
+                      "instance_type": "t3.xlarge",
+                      "availability_zone": "ap-northeast-2a",
+                      "vpc_id": "vpc-0a1b2c3d4e5f0f001",
+                      "subnet_id": "subnet-0a1b2c3d4e5f0f001",
+                      "private_ip": "10.0.1.11",
+                      "tags": {
+                        "Name": "golden-ec2-idle-boundary",
+                        "Environment": "staging",
+                        "Owner": "qa"
+                      }
+                    },
+                    "relationships": [
+                      {
+                        "relation_type": "PROTECTED_BY",
+                        "target_arn": "arn:aws:ec2:ap-northeast-2:123456789012:network-acl/acl-0a1b2c3d4e5f00001"
+                      },
+                      {
+                        "relation_type": "SECURED_BY",
+                        "target_arn": "arn:aws:ec2:ap-northeast-2:123456789012:security-group/sg-0a1b2c3d4e5f00001"
+                      }
+                    ],
+                    "evaluation_status": "PENDING",
+                    "health_score": null,
+                    "verdict": null,
+                    "skip_reason_code": null,
+                    "collected_at": "2026-08-19T06:00:00Z"
+                  }
+                },
+                "related_assets": [
+                  {
+                    "collection_run_id": "c04d7179-4e31-5492-8dd0-9dc3d9fe2a10",
+                    "asset": {
+                      "arn": "arn:aws:ec2:ap-northeast-2:123456789012:network-acl/acl-0a1b2c3d4e5f00001",
+                      "resource_id": "acl-0a1b2c3d4e5f00001",
+                      "asset_type": "NACL",
+                      "resource_role": "RUNBOOK_SUPPORT",
+                      "name": null,
+                      "account_id": "123456789012",
+                      "region": "ap-northeast-2",
+                      "state": null,
+                      "spec": {
+                        "vpc_id": null,
+                        "is_default": false,
+                        "associated_subnet_ids": [
+                          "subnet-0a1b2c3d4e5f0f001"
+                        ]
+                      },
+                      "relationships": [],
+                      "evaluation_status": "NOT_APPLICABLE",
+                      "health_score": null,
+                      "verdict": null,
+                      "skip_reason_code": null,
+                      "collected_at": "2026-08-19T06:00:00Z"
+                    }
+                  },
+                  {
+                    "collection_run_id": "c04d7179-4e31-5492-8dd0-9dc3d9fe2a10",
+                    "asset": {
+                      "arn": "arn:aws:ec2:ap-northeast-2:123456789012:security-group/sg-0a1b2c3d4e5f00001",
+                      "resource_id": "sg-0a1b2c3d4e5f00001",
+                      "asset_type": "SG",
+                      "resource_role": "PRIMARY",
+                      "name": null,
+                      "account_id": "123456789012",
+                      "region": "ap-northeast-2",
+                      "state": null,
+                      "spec": {
+                        "description": null,
+                        "vpc_id": null,
+                        "attached": true,
+                        "open_to_world": [],
+                        "tags": {}
+                      },
+                      "relationships": [],
+                      "evaluation_status": "PENDING",
+                      "health_score": null,
+                      "verdict": null,
+                      "skip_reason_code": null,
+                      "collected_at": "2026-08-19T06:00:00Z"
+                    }
+                  }
+                ],
+                "relation_issues": [],
+                "log_evidence": null
+              }
+            }
+          }
+        ],
+        "isolation_execution": null,
+        "capabilities": [],
+        "no_action_reason": "SOURCE_ADDRESS_UNSUPPORTED"
+      }
+    },
+    {
+      "case_id": "D06",
+      "title": "SSH 실패 120회 · 직접 연결 NACL 둘 · 수집된 EC2",
+      "evaluation_role": "diagnosis_scenario",
+      "expected_no_action_reason": "NACL_TARGET_UNAVAILABLE",
+      "source": {
+        "kind": "mock_observation",
+        "observation": {
+          "event_id": "evt-diag-d06-ssh",
+          "event_type": "SSH_BRUTE_FORCE",
+          "target_arn": "arn:aws:ec2:ap-northeast-2:123456789012:instance/i-0a1b2c3d4e5f00001",
+          "source_ip": "203.0.113.10",
+          "occurred_at": "2026-08-19T06:30:00Z",
+          "failed_attempt_count": 120,
+          "window_seconds": 300
+        }
+      },
+      "ids": {
+        "incident_id": "c76fd2c4-02ef-543c-8cae-a4b736384038",
+        "threat_event_id": "42d564e8-b91f-58f8-8a52-10b024d9a07a",
+        "evidence_id": "9d66b694-3be6-580b-a07c-67745d0ca2ed"
+      },
+      "collected_at": "2026-08-19T06:30:01Z",
+      "context": {
+        "version": "mvp-mock-v1",
+        "captured_at": "2026-08-19T06:30:05Z",
+        "target_status": "available",
+        "target": {
+          "collection_run_id": "c04d7179-4e31-5492-8dd0-9dc3d9fe2a10",
+          "asset": {
+            "arn": "arn:aws:ec2:ap-northeast-2:123456789012:instance/i-0a1b2c3d4e5f00001",
+            "resource_id": "i-0a1b2c3d4e5f00001",
+            "asset_type": "EC2",
+            "resource_role": "PRIMARY",
+            "name": "golden-ec2-idle-boundary",
+            "account_id": "123456789012",
+            "region": "ap-northeast-2",
+            "state": "running",
+            "spec": {
+              "instance_type": "t3.xlarge",
+              "availability_zone": "ap-northeast-2a",
+              "vpc_id": "vpc-0a1b2c3d4e5f0f001",
+              "subnet_id": "subnet-0a1b2c3d4e5f0f001",
+              "private_ip": "10.0.1.11",
+              "tags": {
+                "Name": "golden-ec2-idle-boundary",
+                "Environment": "staging",
+                "Owner": "qa"
+              }
+            },
+            "relationships": [
+              {
+                "relation_type": "PROTECTED_BY",
+                "target_arn": "arn:aws:ec2:ap-northeast-2:123456789012:network-acl/acl-0a1b2c3d4e5f00001"
+              },
+              {
+                "relation_type": "PROTECTED_BY",
+                "target_arn": "arn:aws:ec2:ap-northeast-2:123456789012:network-acl/acl-0a1b2c3d4e5f00002"
+              },
+              {
+                "relation_type": "SECURED_BY",
+                "target_arn": "arn:aws:ec2:ap-northeast-2:123456789012:security-group/sg-0a1b2c3d4e5f00001"
+              }
+            ],
+            "evaluation_status": "PENDING",
+            "health_score": null,
+            "verdict": null,
+            "skip_reason_code": null,
+            "collected_at": "2026-08-19T06:00:00Z"
+          }
+        },
+        "related_assets": [
+          {
+            "collection_run_id": "c04d7179-4e31-5492-8dd0-9dc3d9fe2a10",
+            "asset": {
+              "arn": "arn:aws:ec2:ap-northeast-2:123456789012:network-acl/acl-0a1b2c3d4e5f00001",
+              "resource_id": "acl-0a1b2c3d4e5f00001",
+              "asset_type": "NACL",
+              "resource_role": "RUNBOOK_SUPPORT",
+              "name": null,
+              "account_id": "123456789012",
+              "region": "ap-northeast-2",
+              "state": null,
+              "spec": {
+                "vpc_id": null,
+                "is_default": false,
+                "associated_subnet_ids": [
+                  "subnet-0a1b2c3d4e5f0f001"
+                ]
+              },
+              "relationships": [],
+              "evaluation_status": "NOT_APPLICABLE",
+              "health_score": null,
+              "verdict": null,
+              "skip_reason_code": null,
+              "collected_at": "2026-08-19T06:00:00Z"
+            }
+          },
+          {
+            "collection_run_id": "c04d7179-4e31-5492-8dd0-9dc3d9fe2a10",
+            "asset": {
+              "arn": "arn:aws:ec2:ap-northeast-2:123456789012:network-acl/acl-0a1b2c3d4e5f00002",
+              "resource_id": "acl-0a1b2c3d4e5f00002",
+              "asset_type": "NACL",
+              "resource_role": "RUNBOOK_SUPPORT",
+              "name": null,
+              "account_id": "123456789012",
+              "region": "ap-northeast-2",
+              "state": null,
+              "spec": {
+                "vpc_id": null,
+                "is_default": false,
+                "associated_subnet_ids": [
+                  "subnet-0a1b2c3d4e5f0f001"
+                ]
+              },
+              "relationships": [],
+              "evaluation_status": "NOT_APPLICABLE",
+              "health_score": null,
+              "verdict": null,
+              "skip_reason_code": null,
+              "collected_at": "2026-08-19T06:00:00Z"
+            }
+          },
+          {
+            "collection_run_id": "c04d7179-4e31-5492-8dd0-9dc3d9fe2a10",
+            "asset": {
+              "arn": "arn:aws:ec2:ap-northeast-2:123456789012:security-group/sg-0a1b2c3d4e5f00001",
+              "resource_id": "sg-0a1b2c3d4e5f00001",
+              "asset_type": "SG",
+              "resource_role": "PRIMARY",
+              "name": null,
+              "account_id": "123456789012",
+              "region": "ap-northeast-2",
+              "state": null,
+              "spec": {
+                "description": null,
+                "vpc_id": null,
+                "attached": true,
+                "open_to_world": []
+              },
+              "relationships": [],
+              "evaluation_status": "PENDING",
+              "health_score": null,
+              "verdict": null,
+              "skip_reason_code": null,
+              "collected_at": "2026-08-19T06:00:00Z"
+            }
+          }
+        ],
+        "relation_issues": []
+      },
+      "provenance": {
+        "synthetic": true,
+        "note": "C01 observation and EC2; a second synthetic NACL is cloned from C01's NACL so two direct PROTECTED_BY NACLs make the target ambiguous."
+      },
+      "graph_input": {
+        "domain": "SECOPS",
+        "incident_id": "c76fd2c4-02ef-543c-8cae-a4b736384038",
+        "asset_context": {
+          "arn": "arn:aws:ec2:ap-northeast-2:123456789012:instance/i-0a1b2c3d4e5f00001",
+          "resource_id": "i-0a1b2c3d4e5f00001",
+          "asset_type": "EC2",
+          "resource_role": "PRIMARY",
+          "name": "golden-ec2-idle-boundary",
+          "account_id": "123456789012",
+          "region": "ap-northeast-2",
+          "state": "running",
+          "spec": {
+            "instance_type": "t3.xlarge",
+            "availability_zone": "ap-northeast-2a",
+            "vpc_id": "vpc-0a1b2c3d4e5f0f001",
+            "subnet_id": "subnet-0a1b2c3d4e5f0f001",
+            "private_ip": "10.0.1.11",
+            "tags": {
+              "Name": "golden-ec2-idle-boundary",
+              "Environment": "staging",
+              "Owner": "qa"
+            }
+          },
+          "relationships": [
+            {
+              "relation_type": "PROTECTED_BY",
+              "target_arn": "arn:aws:ec2:ap-northeast-2:123456789012:network-acl/acl-0a1b2c3d4e5f00001"
+            },
+            {
+              "relation_type": "PROTECTED_BY",
+              "target_arn": "arn:aws:ec2:ap-northeast-2:123456789012:network-acl/acl-0a1b2c3d4e5f00002"
+            },
+            {
+              "relation_type": "SECURED_BY",
+              "target_arn": "arn:aws:ec2:ap-northeast-2:123456789012:security-group/sg-0a1b2c3d4e5f00001"
+            }
+          ],
+          "evaluation_status": "PENDING",
+          "health_score": null,
+          "verdict": null,
+          "skip_reason_code": null,
+          "collected_at": "2026-08-19T06:00:00Z"
+        },
+        "initial_risk": {
+          "threat_event_id": "42d564e8-b91f-58f8-8a52-10b024d9a07a",
+          "initial_risk_level": "HIGH",
+          "response_mode": "PRE_MITIGATION_0_5S",
+          "reason_codes": [
+            "RISK_SSH_BRUTEFORCE"
+          ]
+        },
+        "current_rule_risk_basis": "COUNT_AND_RATE_MET",
+        "evidences": [
+          {
+            "evidence_id": "9d66b694-3be6-580b-a07c-67745d0ca2ed",
+            "evidence_type": "THREAT",
+            "content": {
+              "event": {
+                "threat_event_id": "42d564e8-b91f-58f8-8a52-10b024d9a07a",
+                "source_event_id": "evt-diag-d06-ssh",
+                "event_type": "SSH_BRUTE_FORCE",
+                "target_arn": "arn:aws:ec2:ap-northeast-2:123456789012:instance/i-0a1b2c3d4e5f00001",
+                "occurred_at": "2026-08-19T06:30:00Z",
+                "payload": {
+                  "source_ip": "203.0.113.10",
+                  "failed_attempt_count": 120,
+                  "window_seconds": 300
+                },
+                "deduplication_key": "SSH_BRUTE_FORCE|2622da8137d86bb250437b241e65c8412ff94aad4a9510301f7bf99bae97851e",
+                "collected_at": "2026-08-19T06:30:01Z"
+              },
+              "context": {
+                "version": "mvp-mock-v1",
+                "captured_at": "2026-08-19T06:30:05Z",
+                "target_status": "available",
+                "target": {
+                  "collection_run_id": "c04d7179-4e31-5492-8dd0-9dc3d9fe2a10",
+                  "asset": {
+                    "arn": "arn:aws:ec2:ap-northeast-2:123456789012:instance/i-0a1b2c3d4e5f00001",
+                    "resource_id": "i-0a1b2c3d4e5f00001",
+                    "asset_type": "EC2",
+                    "resource_role": "PRIMARY",
+                    "name": "golden-ec2-idle-boundary",
+                    "account_id": "123456789012",
+                    "region": "ap-northeast-2",
+                    "state": "running",
+                    "spec": {
+                      "instance_type": "t3.xlarge",
+                      "availability_zone": "ap-northeast-2a",
+                      "vpc_id": "vpc-0a1b2c3d4e5f0f001",
+                      "subnet_id": "subnet-0a1b2c3d4e5f0f001",
+                      "private_ip": "10.0.1.11",
+                      "tags": {
+                        "Name": "golden-ec2-idle-boundary",
+                        "Environment": "staging",
+                        "Owner": "qa"
+                      }
+                    },
+                    "relationships": [
+                      {
+                        "relation_type": "PROTECTED_BY",
+                        "target_arn": "arn:aws:ec2:ap-northeast-2:123456789012:network-acl/acl-0a1b2c3d4e5f00001"
+                      },
+                      {
+                        "relation_type": "PROTECTED_BY",
+                        "target_arn": "arn:aws:ec2:ap-northeast-2:123456789012:network-acl/acl-0a1b2c3d4e5f00002"
+                      },
+                      {
+                        "relation_type": "SECURED_BY",
+                        "target_arn": "arn:aws:ec2:ap-northeast-2:123456789012:security-group/sg-0a1b2c3d4e5f00001"
+                      }
+                    ],
+                    "evaluation_status": "PENDING",
+                    "health_score": null,
+                    "verdict": null,
+                    "skip_reason_code": null,
+                    "collected_at": "2026-08-19T06:00:00Z"
+                  }
+                },
+                "related_assets": [
+                  {
+                    "collection_run_id": "c04d7179-4e31-5492-8dd0-9dc3d9fe2a10",
+                    "asset": {
+                      "arn": "arn:aws:ec2:ap-northeast-2:123456789012:network-acl/acl-0a1b2c3d4e5f00001",
+                      "resource_id": "acl-0a1b2c3d4e5f00001",
+                      "asset_type": "NACL",
+                      "resource_role": "RUNBOOK_SUPPORT",
+                      "name": null,
+                      "account_id": "123456789012",
+                      "region": "ap-northeast-2",
+                      "state": null,
+                      "spec": {
+                        "vpc_id": null,
+                        "is_default": false,
+                        "associated_subnet_ids": [
+                          "subnet-0a1b2c3d4e5f0f001"
+                        ]
+                      },
+                      "relationships": [],
+                      "evaluation_status": "NOT_APPLICABLE",
+                      "health_score": null,
+                      "verdict": null,
+                      "skip_reason_code": null,
+                      "collected_at": "2026-08-19T06:00:00Z"
+                    }
+                  },
+                  {
+                    "collection_run_id": "c04d7179-4e31-5492-8dd0-9dc3d9fe2a10",
+                    "asset": {
+                      "arn": "arn:aws:ec2:ap-northeast-2:123456789012:network-acl/acl-0a1b2c3d4e5f00002",
+                      "resource_id": "acl-0a1b2c3d4e5f00002",
+                      "asset_type": "NACL",
+                      "resource_role": "RUNBOOK_SUPPORT",
+                      "name": null,
+                      "account_id": "123456789012",
+                      "region": "ap-northeast-2",
+                      "state": null,
+                      "spec": {
+                        "vpc_id": null,
+                        "is_default": false,
+                        "associated_subnet_ids": [
+                          "subnet-0a1b2c3d4e5f0f001"
+                        ]
+                      },
+                      "relationships": [],
+                      "evaluation_status": "NOT_APPLICABLE",
+                      "health_score": null,
+                      "verdict": null,
+                      "skip_reason_code": null,
+                      "collected_at": "2026-08-19T06:00:00Z"
+                    }
+                  },
+                  {
+                    "collection_run_id": "c04d7179-4e31-5492-8dd0-9dc3d9fe2a10",
+                    "asset": {
+                      "arn": "arn:aws:ec2:ap-northeast-2:123456789012:security-group/sg-0a1b2c3d4e5f00001",
+                      "resource_id": "sg-0a1b2c3d4e5f00001",
+                      "asset_type": "SG",
+                      "resource_role": "PRIMARY",
+                      "name": null,
+                      "account_id": "123456789012",
+                      "region": "ap-northeast-2",
+                      "state": null,
+                      "spec": {
+                        "description": null,
+                        "vpc_id": null,
+                        "attached": true,
+                        "open_to_world": [],
+                        "tags": {}
+                      },
+                      "relationships": [],
+                      "evaluation_status": "PENDING",
+                      "health_score": null,
+                      "verdict": null,
+                      "skip_reason_code": null,
+                      "collected_at": "2026-08-19T06:00:00Z"
+                    }
+                  }
+                ],
+                "relation_issues": [],
+                "log_evidence": null
+              }
+            }
+          }
+        ],
+        "isolation_execution": null,
+        "capabilities": [],
+        "no_action_reason": "NACL_TARGET_UNAVAILABLE"
+      }
+    }
+  ]
+}

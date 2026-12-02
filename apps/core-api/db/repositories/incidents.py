@@ -18,7 +18,7 @@ from typing import Optional
 from sqlalchemy import and_, or_, select, update
 from sqlalchemy.orm import Session
 
-from schemas.api.analysis import AnalysisFailureReason
+from schemas.api.analysis import AnalysisFailureReason, AnalysisNoActionReason
 from schemas.api.incidents import (
     IncidentCategory,
     IncidentStatus,
@@ -280,12 +280,21 @@ def list_pending_agent_analysis(
     High 선차단이 있었던 SecOps는 분석 전에 상태가 바뀔 수 있다. 선차단이 실패로 끝나
     FAILED가 된 건도 넣는다 — 빼면 호출 상태가 PENDING에 남고, 분석이 끝나지 않은 SecOps는
     종료할 수 없어(workflows.resolve_incident) 그 Incident가 닫히지 않는다. (Issue #447)
+
+    정지(SUSPENDED) 테넌트의 건은 뺀다 — 새 AI 분석을 시작하지 않는다(ADR-0012 §3 ①). 대기는
+    그대로 남아 재개 뒤 스캔이 다시 집는다. 선점 뒤에 걸린 정지는 agent_dispatcher가 모델 호출 전에
+    다시 읽어 막는다. 테넌트 없음(NULL)은 지금 그대로다.
     """
     return [
         (row.incident_id, row.category)
         for row in db.execute(
             select(models.Incident.incident_id, models.Incident.category)
+            .outerjoin(models.Tenant, models.Tenant.tenant_id == models.Incident.tenant_id)
             .where(
+                or_(
+                    models.Incident.tenant_id.is_(None),
+                    models.Tenant.status != TenantStatus.SUSPENDED,
+                ),
                 or_(
                     models.Incident.status == IncidentStatus.ANALYZING,
                     and_(
@@ -339,17 +348,23 @@ def list_stale_agent_claims(
 def claim_agent_invocation(
     db: Session, incident_id: str, *, started_at: datetime
 ) -> bool:
-    """PENDING인 경우에만 IN_PROGRESS로 선점한다 — 성공한 호출자만 그래프를 부른다."""
+    """PENDING인 경우에만 IN_PROGRESS로 선점한다 — 성공한 호출자만 그래프를 부른다.
+
+    종료(RESOLVED)된 건은 대기여도 선점하지 않는다 — 정지 테넌트의 정리 종료가 시작 못 한 분석을 대기로
+    남기므로(workflows._held_analysis_cleanup), 종료 앞에 읽힌 스캔 목록이 그 건을 분석하지 않게 한다.
+    """
     result = db.execute(
         update(models.Incident)
         .where(
             models.Incident.incident_id == incident_id,
             models.Incident.agent_invocation_status == AgentInvocationStatus.PENDING,
+            models.Incident.status != IncidentStatus.RESOLVED,
         )
         .values(
             agent_invocation_status=AgentInvocationStatus.IN_PROGRESS,
             agent_invocation_started_at=started_at,
             agent_failure_reason=None,
+            agent_no_action_reason=None,
         )
     )
     return result.rowcount == 1
@@ -363,10 +378,12 @@ def finish_agent_invocation(
     summary_lines: Optional[Sequence[str]] = None,
     reviewed_risk_level: Optional[RiskLevel] = None,
     failure_reason: AnalysisFailureReason | None = None,
+    no_action_reason: AnalysisNoActionReason | None = None,
 ) -> bool:
     """IN_PROGRESS → Terminal 3종만 허용한다. Terminal은 다시 Claim되지 않는다.
 
     failure_reason은 FAILED일 때만 저장하고 그 밖의 Terminal에서는 비운다(#434).
+    no_action_reason은 NO_PROPOSAL·FAILED일 때만 저장한다 — 진단 결과와 진단 실패가 함께 싣는다.
     """
     if terminal_status not in AGENT_TERMINAL_STATUSES:
         raise ValueError(f"Terminal 상태가 아닙니다: {terminal_status}")
@@ -375,6 +392,11 @@ def finish_agent_invocation(
         "agent_failure_reason": (
             failure_reason.value
             if terminal_status is AgentInvocationStatus.FAILED and failure_reason is not None
+            else None
+        ),
+        "agent_no_action_reason": (
+            no_action_reason.value
+            if terminal_status is not AgentInvocationStatus.SUCCEEDED and no_action_reason is not None
             else None
         ),
     }
@@ -408,7 +430,28 @@ def reset_agent_invocation(db: Session, incident_id: str) -> bool:
             agent_invocation_status=AgentInvocationStatus.PENDING,
             agent_invocation_started_at=None,
             agent_failure_reason=None,
+            agent_no_action_reason=None,
             agent_reclaim_count=models.Incident.agent_reclaim_count + 1,
+        )
+    )
+    return result.rowcount == 1
+
+
+def release_agent_invocation(db: Session, incident_id: str, *, started_at: datetime) -> bool:
+    """모델을 부르기 전에 놓는 Claim(IN_PROGRESS→PENDING). 그 회차(started_at)의 Claim만 놓는다.
+
+    회수가 아니다 — 과금되는 호출이 나가지 않았으므로 회수 횟수(재분석 상한)를 올리지 않는다.
+    """
+    result = db.execute(
+        update(models.Incident)
+        .where(
+            models.Incident.incident_id == incident_id,
+            models.Incident.agent_invocation_status == AgentInvocationStatus.IN_PROGRESS,
+            models.Incident.agent_invocation_started_at == started_at,
+        )
+        .values(
+            agent_invocation_status=AgentInvocationStatus.PENDING,
+            agent_invocation_started_at=None,
         )
     )
     return result.rowcount == 1

@@ -14,6 +14,10 @@
 #   - failure_reason은 FAILED에만 온다. 이 저장소의 생산자(그래프·dispatcher 검증·입력 불가)는
 #     FAILED마다 사유를 싣고, null FAILED는 사유를 싣기 전의 생산자만 낸다. 어휘의 원천은
 #     api/analysis.py의 AnalysisFailureReason이다(공개 응답도 싣는 값이라 그쪽에 둔다).
+#   - SecOps 빈 메뉴는 서버가 접수 사실로 확정한 no_action_reason(api/analysis.py
+#     AnalysisNoActionReason)과만 온다. 그 입력은 조치를 고르지 않는 진단 전용이고, 출력은 같은
+#     이유를 NO_PROPOSAL·FAILED에 싣는다. 이 칸은 값이 없으면 직렬화에서 빠진다 — 조치 경로의
+#     입력·출력 직렬화(계측 입력·출력 지문의 원천)를 바꾸지 않기 위해서다.
 #   - 두 도메인 출력의 reviewed_risk_level=null 규칙(ADR-0005 1차 개정)과 "후보
 #     evidence_ids⊆입력 Evidence" 규칙은 입력·출력을 함께 아는 Workflow가 검증한다
 #     (출력 모델 단독으로는 불가).
@@ -35,7 +39,7 @@ from typing import Annotated, Literal, Optional, Union
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
 from .api.actions import ExecutionStatus
-from .api.analysis import AnalysisFailureReason
+from .api.analysis import AnalysisFailureReason, AnalysisNoActionReason
 from .api.assets import AssetItem, AssetType
 from .api.incidents import IncidentCategory, RiskLevel
 from .evidence import EVIDENCE_CONTENT_MODELS, EvidenceContent, EvidenceType, bind_evidence_content
@@ -164,12 +168,17 @@ class FinOpsGraphInput(BaseModel):
         return self
 
 
+def _absent_when_none(value) -> bool:
+    return value is None
+
+
 class SecOpsGraphInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     domain: Literal[IncidentCategory.SECOPS] = IncidentCategory.SECOPS
     incident_id: str = Field(min_length=1)
-    asset_context: AgentAssetContext
+    # 접수 사본의 대상 자산. 사본이 대상을 확보하지 못했다고 기록한 진단 전용 입력만 None이다
+    asset_context: Optional[AgentAssetContext]
     initial_risk: InitialRiskEvaluationResult
     current_rule_risk_basis: SshRiskBasis | None = Field(
         None,
@@ -181,16 +190,26 @@ class SecOpsGraphInput(BaseModel):
     evidences: list[AgentEvidenceInput] = Field(default_factory=list)
     # High 사전 격리가 있었던 경우에만 존재 — 격리 실패·부분 적용도 그대로 전달한다
     isolation_execution: Optional[AgentExecutionContext] = None
-    capabilities: list[RunbookCapability] = Field(min_length=1)
+    # 비어 있으면 진단 전용이다 — 서버가 확정한 no_action_reason과만 온다
+    capabilities: list[RunbookCapability]
+    no_action_reason: AnalysisNoActionReason | None = Field(None, exclude_if=_absent_when_none)
 
     @model_validator(mode="after")
     def _enforce_contract(self):
         _validate_capabilities(self.capabilities)
-        for item in self.evidences:
-            if item.evidence_type is EvidenceType.THREAT and item.content.context is not None:
+        if (not self.capabilities) != (self.no_action_reason is not None):
+            raise ValueError("빈 조치 메뉴는 서버가 확정한 no_action_reason과만 함께 옵니다")
+        threats = [item for item in self.evidences if item.evidence_type is EvidenceType.THREAT]
+        for item in threats:
+            if item.content.context is not None:
                 target = item.content.context.target
-                if target is None or target.asset != self.asset_context:
+                if (None if target is None else target.asset) != self.asset_context:
                     raise ValueError("SecOps asset_context must match the stored intake snapshot")
+        # 자산을 비우는 근거는 대상 미확보를 기록한 접수 사본 하나뿐이다 — 자산·조치를 지어내지 않는다
+        if self.asset_context is None and (
+            self.capabilities or len(threats) != 1 or threats[0].content.context is None
+        ):
+            raise ValueError("asset_context는 접수 사본이 대상 미확보를 기록한 진단 입력에서만 비웁니다")
         return self
 
 
@@ -239,6 +258,8 @@ class AgentGraphOutput(BaseModel):
     reviewed_risk_level: Optional[RiskLevel] = None
     candidates: list[RunbookCandidateDraft] = Field(default_factory=list)
     failure_reason: AnalysisFailureReason | None = None
+    # 입력의 no_action_reason을 그대로 옮긴다(진단 결과·진단 실패). 입력과 같은지는 Workflow가 본다
+    no_action_reason: AnalysisNoActionReason | None = Field(None, exclude_if=_absent_when_none)
 
     @model_validator(mode="after")
     def _enforce_contract(self):
@@ -249,6 +270,9 @@ class AgentGraphOutput(BaseModel):
         if (self.failure_reason is not None
                 and self.invocation_status is not AgentInvocationStatus.FAILED):
             raise ValueError("failure_reason은 FAILED에만 올 수 있습니다")
+        if (self.no_action_reason is not None
+                and self.invocation_status is AgentInvocationStatus.SUCCEEDED):
+            raise ValueError("no_action_reason은 NO_PROPOSAL·FAILED에만 올 수 있습니다")
 
         if self.invocation_status == AgentInvocationStatus.SUCCEEDED:
             if len(self.summary_lines) != 3 or not self.candidates:

@@ -51,6 +51,34 @@ uv run --no-sync python scripts/secops_eval.py --report "$recordDir/round-run.js
 
 `--report`의 종료 코드는 `quality_pass`(실행 전체가 전원 PASS)이면 0, 아니면 2다. 기준선 판정의 비율 기준은 보고서의 `case_acceptance`로 따로 읽는다. 현재 고정 세트(C01–C10) 전체 × 정확히 10회일 때(`case_acceptance.measurement.planned_fixed_set_x10`) 사례마다 PASS 8회 이상인지 내며, 오류·기록 누락·검토 누락도 PASS가 아닌 회차로 분모에 남는다. 그래서 `case_acceptance.threshold_met`이 true여도 FAIL이 한 건이라도 있으면 종료 코드는 2다(22차가 이 경우다: 비율 기준 충족, FAIL 1건). `threshold_met`은 산술 판정이고, 관측 완전성은 `case_acceptance.measurement.fully_observed`, 기준선 후보 여부는 `case_acceptance.baseline_candidate`로 본다. 기존 최상위 `baseline_candidate`는 전원 PASS 지표로 그대로다. 집계 성공, 요청 호환성, 모델 품질, 기능 회귀는 각각의 결과로 읽는다. 변경 종류별 재검증 범위는 [품질 기준](baseline.md#프롬프트입력rubric이-바뀌면-무엇을-다시-돌리는가)을 따른다.
 
+## 조치 없음 진단 시나리오 (D01–D06)
+
+서버가 접수 기록으로 빈 메뉴를 확정한 입력(`no_action_reason`)을 위한 합성 6사례다. 그래프는 같은 노드에서 결정 칸 없는 진단 호출 1회로 근거 3줄만 받고, 유효한 결과는 후보 없는 `NO_PROPOSAL`과 서버 이유다. 이유는 모델이 아니라 입력에서 오며 `failure_reason`과 독립이다.
+
+| 사례 | 시나리오 | 서버 이유 |
+| --- | --- | --- |
+| D01 | GuardDuty 탐지 · 수집된 EC2(C01 인벤토리 사본) | `NO_ACTION_AVAILABLE` |
+| D02 | GuardDuty Instance 탐지 · 인벤토리 밖 EC2(대상 ARN은 EC2, 접수 사본 `not_collected`, 자산 없음) | `NO_ACTION_AVAILABLE` |
+| D03 | GuardDuty IAM 탐지 · 탐지 ARN 대상(접수 사본 `not_collected`, 자산 없음) | `NO_ACTION_AVAILABLE` |
+| D04 | OPEN_IP(Golden `evt_open_ip_001`) · 수집된 SG | `NO_ACTION_AVAILABLE` |
+| D05 | SSH · IPv6 출발지(C01 관측에서 출발지만 변경) | `SOURCE_ADDRESS_UNSUPPORTED` |
+| D06 | SSH · 직접 연결 NACL 둘(둘째 NACL은 C01의 것을 복제한 합성) | `NACL_TARGET_UNAVAILABLE` |
+
+자산 사본이 없는 D02·D03은 자산을 지어내지 않고 접수 사본의 대상 미확보 기록을 그대로 쓴다(`asset: null`). 자료는 [diagnosis-fixtures.json](diagnosis-fixtures.json)(원천 관측·접수 사본·동결 그래프 입력)과 [diagnosis-answers.json](diagnosis-answers.json)(후보 없는 `NO_PROPOSAL`과 서버 이유)이며, 적재 때 원천에서 운영 조립 함수로 다시 만든 입력과 동결본을 대조한다. 선택은 이름 붙은 묶음으로 한다. 기본(`--preset` 생략)은 기존 C01–C10 10건이고 지문은 승인판 그대로다.
+
+```powershell
+uv run --no-sync python scripts/secops_eval.py --estimate --preset diagnosis --repeats 10   # D01~D06 + C10, 7건 × 10 = 70호출
+uv run --no-sync python scripts/secops_eval.py --estimate --preset union --repeats 10       # 16건 × 10 = 160호출
+```
+
+`--check-inputs`·`--estimate`는 모델·DB·AWS·유료 스모크 스크립트 없이 실행된다. 진단 선택은 주평가 전체 세트가 아니므로 `baseline_candidate`가 될 수 없다.
+
+`--preset diagnosis`는 합의한 대로 호출당 물리 시도 1회(재시도 없음)로 설정(`OPENAI_MAX_ATTEMPTS=1`)한다. 상한은 70호출·최대 70시도이며 `--estimate`의 `http_attempts_upper_bound`가 70으로 나온다. 다른 선택은 서비스 기본 시도 수를 그대로 쓴다(`--cases`로 진단 사례를 직접 고르면 적용되지 않는다).
+
+구조 판정과 의미 품질은 다른 보증이다. 도구의 구조 판정(`score_structured`)은 유효한 `NO_PROPOSAL`·후보 없음·서버 이유 일치·요약 3줄·식별자 노출 검사만 기계적으로 본다. 의미 품질은 이름을 남긴 검토자가 요약을 직접 읽고 판정하며, 합의한 기준은 사례마다 10회 중 8회 이상 통과이고 다음을 지어내면 그 회차는 실패다: 확인된 침해, 입력에 없는 자산·자원, 입력에 없는 통신 방향, 제공되지 않는 조치. 이 기준은 사람 검토 기준이며 이 도구가 자동 적용하거나 진단 선택에 8/10 판정을 내지 않는다(`case_acceptance.threshold_met`은 주평가 전체 × 10회에서만 계산). 현재 rubric 파일은 조치 경로용이라 위 기준을 담고 있지 않다.
+
+오프라인 확인(검증됨): 입력 조립, 서버 이유, 자산 없음 입력의 요청 구성, 대역 응답의 서비스 수용 계약, 호출 상한. 미검증: 실제 모델이 근거 3줄을 올바르게 쓰는지·거절하지 않는지, 요약 rubric이 진단 요약에 맞는지(현재 rubric은 조치 경로용이며 진단용 독립 검토는 범위 밖). 통과는 모델 품질을 뜻하지 않는다.
+
 ## 기록의 범위
 
 저장소에는 반복 검증에 필요한 코드·fixture·현재 규격과 공개 실험 요약을 둔다. 상세 라운드 기록·허용된 구조화 출력·검토 원자료는 프로젝트 기록으로 보존하고, 실행 로그·JUnit·개인 작업 과정은 게시하지 않는다. 공개 규격과 테스트는 비공개 보관 자료 없이 사용할 수 있어야 한다.
