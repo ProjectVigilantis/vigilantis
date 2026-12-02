@@ -7,8 +7,11 @@
 // 판정은 두 층이다. 넓은 자격(`hasCustomerScope` · `canManageUsers` · `canOperate`)은 메뉴 · 화면을 열지 정하고,
 // 대상별 권한(`canAccessTenant` · `canManageUsersOf`)은 특정 고객 · 고객사 사용자에 대한 버튼을 그릴지 정한다.
 // 담당 고객이 없는 고객 담당자는 넓은 자격부터 없다 — 고객 데이터 · 조치 · 사용자 관리를 열지 않는다.
+//
+// (#572 5번) 서버가 기능 권한으로 거르는 자리(조치 실행 · 인시던트 종료 · 문의 등록)와 고객사 계정의 관제 · 로그 메뉴는
+// 역할 위에 `/me`의 `permissions`를 더 본다(`hasPermission`). 역할 판정을 먼저 두어 배정 없음 · 조회 전용 문구를 지킨다.
 
-import type { CurrentUserResponse } from '../types/api.ts';
+import type { CurrentUserResponse, FeaturePermission } from '../types/api.ts';
 
 /** 계정 종류 · 역할 · 플랫폼 등급 · 담당 배정 — 화면 판정에 쓰는 `/me` 값. */
 export type AccessSubject = Pick<CurrentUserResponse, 'account_type' | 'role' | 'platform_role' | 'assigned_tenant_ids'>;
@@ -54,7 +57,7 @@ export const UNASSIGNED_ACTION_BLOCKED = '담당 고객사가 배정되지 않�
  * 조치 요청이 서버 403 `AUTH_FORBIDDEN`으로 거절됐을 때의 문구. 이유가 역할(조회 전용)인지 담당 범위인지 응답만으로는
  * 알 수 없어 둘 다 말한다 — 플랫폼 계정에게 "조회 전용 계정"이라고 단정하지 않는다.
  */
-export const ACTION_FORBIDDEN = '이 계정으로는 이 조치를 할 수 없습니다. 조회 전용 계정이거나 담당 고객사가 아닐 수 있습니다.';
+export const ACTION_FORBIDDEN = '이 계정으로는 이 조치를 할 수 없습니다. 기능 권한이 없거나 담당 고객사가 아닐 수 있습니다.';
 const ROLE_PENDING = '권한을 확인한 뒤 조치할 수 있습니다.';
 
 /**
@@ -187,4 +190,44 @@ export function operateBlockedReason(user: AccessSubject | null | undefined): st
   if (!user) return ROLE_PENDING;
   if (user.account_type === 'PLATFORM') return isUnassignedManager(user) ? UNASSIGNED_ACTION_BLOCKED : ACTION_FORBIDDEN;
   return VIEWER_ACTION_BLOCKED;
+}
+
+/** 기능 권한 판정에 쓰는 `/me` 값. */
+export type PermissionSubject = Pick<CurrentUserResponse, 'permissions'>;
+
+/** `/me`의 `permissions`에 이 기능이 있나. 계정을 모르면 없다. */
+export function hasPermission(user: PermissionSubject | null | undefined, feature: FeaturePermission): boolean {
+  return user?.permissions.includes(feature) ?? false;
+}
+
+export const EXECUTE_ACTION_BLOCKED = '조치 실행 권한이 없는 계정입니다.';
+export const RESOLVE_INCIDENT_BLOCKED = '인시던트 종료 권한이 없는 계정입니다.';
+
+const featureBlockedReason = (
+  user: (AccessSubject & PermissionSubject) | null | undefined,
+  feature: FeaturePermission,
+  blocked: string,
+): string | null => operateBlockedReason(user) ?? (hasPermission(user, feature) ? null : blocked);
+
+/** 조치 실행 · 복구 버튼을 막는 이유(서버 `POST /actions/execute`의 `EXECUTE_ACTION`). 누를 수 있으면 null. */
+export function executeBlockedReason(user: (AccessSubject & PermissionSubject) | null | undefined): string | null {
+  return featureBlockedReason(user, 'EXECUTE_ACTION', EXECUTE_ACTION_BLOCKED);
+}
+
+/** 인시던트 종료 버튼을 막는 이유(서버 `POST /incidents/{id}/resolve`의 `RESOLVE_INCIDENT`). 누를 수 있으면 null. */
+export function resolveBlockedReason(user: (AccessSubject & PermissionSubject) | null | undefined): string | null {
+  return featureBlockedReason(user, 'RESOLVE_INCIDENT', RESOLVE_INCIDENT_BLOCKED);
+}
+
+/** 막는 이유 여럿을 한 줄로. 같은 문구는 한 번만 쓴다. 없으면 null. */
+export function joinBlockedReasons(...reasons: (string | null)[]): string | null {
+  const unique = [...new Set(reasons.filter((r): r is string => r !== null))];
+  return unique.length === 0 ? null : unique.join(' ');
+}
+
+/** 문의 등록(사이드바 문의하기)을 그릴까. 서버 `POST /inquiries`는 고객사 계정의 `CREATE_INQUIRY`만 받는다. */
+export function canCreateInquiry(
+  user: (Pick<CurrentUserResponse, 'account_type'> & PermissionSubject) | null | undefined,
+): boolean {
+  return user?.account_type === 'TENANT' && hasPermission(user, 'CREATE_INQUIRY');
 }

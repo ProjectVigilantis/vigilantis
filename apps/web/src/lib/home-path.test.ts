@@ -12,30 +12,41 @@ import {
   homePathFor,
   navPathsFor,
   subscriptionOpen,
+  type MenuSubject,
   type SessionView,
 } from './home-path.ts';
-import type { AccessSubject } from './roles.ts';
+import type { FeaturePermission } from '../types/api.ts';
 
 // 기존 전역 플랫폼 계정은 중앙 관리자다(배정 목록은 계약상 빈 목록). 고객 담당자는 배정을 명시한다.
-const platform: AccessSubject = {
+// 플랫폼 계정의 `/me.permissions`는 서버 `PLATFORM_PERMISSIONS`(문의 등록 제외 셋)다.
+const PLATFORM_PERMISSIONS: FeaturePermission[] = ['VIEW', 'EXECUTE_ACTION', 'RESOLVE_INCIDENT'];
+const platform: MenuSubject = {
   account_type: 'PLATFORM',
   role: 'ADMIN',
   platform_role: 'CENTRAL_ADMIN',
   assigned_tenant_ids: [],
+  permissions: PLATFORM_PERMISSIONS,
 };
-const manager = (...assigned: string[]): AccessSubject => ({
+const manager = (...assigned: string[]): MenuSubject => ({
   account_type: 'PLATFORM',
   role: 'ADMIN',
   platform_role: 'TENANT_MANAGER',
   assigned_tenant_ids: assigned,
+  permissions: PLATFORM_PERMISSIONS,
 });
 const assignedManager = manager('123e4567-e89b-12d3-a456-426614174000');
 const unassignedManager = manager();
-const tenant = (role: 'ADMIN' | 'OPERATOR' | 'VIEWER'): AccessSubject => ({
+// 고객사 계정의 기본 권한: ADMIN 전부, OPERATOR는 기존 계정 이관값(전부), VIEWER 없음(서버 `tenant_permissions`).
+const ALL: FeaturePermission[] = ['VIEW', 'EXECUTE_ACTION', 'RESOLVE_INCIDENT', 'CREATE_INQUIRY'];
+const tenant = (
+  role: 'ADMIN' | 'OPERATOR' | 'VIEWER',
+  permissions: FeaturePermission[] = role === 'VIEWER' ? [] : ALL,
+): MenuSubject => ({
   account_type: 'TENANT',
   role,
   platform_role: null,
   assigned_tenant_ids: [],
+  permissions,
 });
 const TENANT_ROLES = ['ADMIN', 'OPERATOR', 'VIEWER'] as const;
 const UNCONFIRMED: SessionView[] = [{ kind: 'loading' }, { kind: 'unknown' }, { kind: 'anonymous' }];
@@ -62,7 +73,14 @@ test('메뉴 — 고객사 계정은 업무 · 설정 · 구독(고객사 중앙
   // 고객 설정은 고객사 계정이면 역할과 관계없이 열린다(OPERATOR · VIEWER는 조회만 — 화면과 서버가 판정한다).
   assert.deepEqual(navPathsFor(tenant('ADMIN')), ['/', '/monitoring', '/logs', '/users', SETTINGS_PATH, '/subscription']);
   assert.deepEqual(navPathsFor(tenant('OPERATOR')), ['/', '/monitoring', '/logs', SETTINGS_PATH, '/subscription']);
-  assert.deepEqual(navPathsFor(tenant('VIEWER')), ['/', '/monitoring', '/logs', SETTINGS_PATH, '/subscription']);
+  // VIEWER는 대시보드 조회만(#572 5번): 관제 · 로그 메뉴가 없다.
+  assert.deepEqual(navPathsFor(tenant('VIEWER')), ['/', SETTINGS_PATH, '/subscription']);
+});
+
+test('고객사 계정의 관제 · 로그 메뉴는 VIEW 권한으로 연다. 권한 없는 OPERATOR는 대시보드만', () => {
+  assert.deepEqual(navPathsFor(tenant('OPERATOR', [])), ['/', SETTINGS_PATH, '/subscription']);
+  assert.deepEqual(navPathsFor(tenant('OPERATOR', ['CREATE_INQUIRY'])), ['/', SETTINGS_PATH, '/subscription']);
+  assert.deepEqual(navPathsFor(tenant('OPERATOR', ['VIEW'])), ['/', '/monitoring', '/logs', SETTINGS_PATH, '/subscription']);
 });
 
 test('고객 설정 메뉴는 고객사 계정만 — 플랫폼 계정은 고객 상세에서 들어가고 전체 고객 설정 메뉴가 없다', () => {

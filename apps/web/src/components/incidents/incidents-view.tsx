@@ -20,7 +20,7 @@ import { useRouter } from 'next/navigation';
 import { useMemo, useRef, useState } from 'react';
 
 import { ActionExecuteDialog } from '@/components/incidents/action-execute-dialog';
-import { useCanOperate } from '@/components/auth/session-provider';
+import { useCanExecuteAction } from '@/components/auth/session-provider';
 import { EmptyState } from '@/components/empty-state';
 import { ErrorState } from '@/components/error-state';
 import { FilterSelect } from '@/components/filter-select';
@@ -85,7 +85,7 @@ export function IncidentsView({
   subjectArns?: ReadonlySet<string> | null;
 }) {
   const router = useRouter();
-  const operable = useCanOperate();
+  const operable = useCanExecuteAction();
   const [preset, setPreset] = useState<IncidentPreset>(initialPreset);
   const [status, setStatus] = useState<string>(ALL);
   const [risk, setRisk] = useState<string>(ALL);
