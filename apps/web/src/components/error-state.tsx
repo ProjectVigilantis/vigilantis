@@ -85,6 +85,9 @@ const PRESENTATION: Record<ErrorCode, Presentation> = {
   USER_NOT_FOUND: { variant: 'inline', note: '화면을 새로고침한 뒤 다시 확인해 주세요.' },
   USER_STATE_CONFLICT: { variant: 'inline', note: '화면을 새로고침한 뒤 다시 확인해 주세요.' },
   SIGNUP_REQUEST_APPROVAL_REQUIRED: { variant: 'inline' },
+  REPORT_DRAFT_TOO_LARGE: { variant: 'inline' },
+  REPORT_DRAFT_MODEL_UNAVAILABLE: { variant: 'inline' },
+  REPORT_DRAFT_GENERATION_FAILED: { variant: 'inline' },
   REPORT_DRAFT_NOT_FOUND: { variant: 'inline' },
   REPORT_DRAFT_SUPERSEDED: { variant: 'inline' },
 };

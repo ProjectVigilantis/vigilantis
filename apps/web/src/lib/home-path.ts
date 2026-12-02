@@ -17,7 +17,16 @@
 // 고객사 중앙계정만 받는다). 플랫폼 계정에는 자기 구독이 없다(서버 403). 첫 화면은 바꾸지 않는다.
 
 import { PLATFORM_EVENTS_PATH } from './platform-events.ts';
-import { canManageUsers, canViewPlatformEvents, hasCustomerScope, isCentralAdmin, isPlatform, type AccessSubject } from './roles.ts';
+import {
+  canManageUsers,
+  canViewPlatformEvents,
+  hasCustomerScope,
+  hasPermission,
+  isCentralAdmin,
+  isPlatform,
+  type AccessSubject,
+  type PermissionSubject,
+} from './roles.ts';
 import { INQUIRIES_PATH, SIGNUP_REQUESTS_PATH } from './support.ts';
 
 /** 플랫폼 운영자의 첫 화면 — 관리자 대시보드. 고객사 계정의 `/`는 같은 경로에서 이용 제한을 본다(app/page.tsx). */
@@ -73,15 +82,18 @@ export function monitoringPath(
   return search === '' ? MONITORING_PATH : `${MONITORING_PATH}?${search}`;
 }
 
+/** 메뉴 판정에 쓰는 `/me` 값: 역할 · 등급 · 배정과 기능별 권한(#572 5번). */
+export type MenuSubject = AccessSubject & PermissionSubject;
+
 /** 세션 Provider의 상태에서 계정 판정에 쓰는 모양(components/auth/session-provider.tsx `SessionState`). */
 export type SessionView =
   | { kind: 'loading' }
   | { kind: 'unknown' }
   | { kind: 'anonymous' }
-  | { kind: 'user'; user: AccessSubject };
+  | { kind: 'user'; user: MenuSubject };
 
 /** `/me`로 확인된 계정. 확인 전 · 조회 실패 · 미로그인은 null이다 — 어떤 기능도 열지 않는다. */
-export function confirmedAccount(session: SessionView): AccessSubject | null {
+export function confirmedAccount(session: SessionView): MenuSubject | null {
   return session.kind === 'user' ? session.user : null;
 }
 
@@ -115,11 +127,12 @@ export function homePathFor(user: AccessSubject): string {
  * 업무 화면은 `businessOpen`, 고객 관리는 플랫폼, 사용자 관리는 `canManageUsers`가 연다.
  * 고객 설정과 자기 구독은 고객사 계정에 연다.
  */
-export function navPathsFor(user: AccessSubject | null): string[] {
+export function navPathsFor(user: MenuSubject | null): string[] {
   if (user === null) return [];
   // 고객 설정은 고객사 계정이면 역할과 관계없이 연다. 플랫폼 계정은 고객사 상세에서 들어간다.
   if (!isPlatform(user)) return [
-    ...CUSTOMER_BUSINESS_PATHS,
+    // 관제 · 로그는 VIEW 권한이 있을 때만 그린다(#572 5번). 서버는 조회 API를 막지 않으므로 메뉴에서 뺀다.
+    ...CUSTOMER_BUSINESS_PATHS.filter((path) => path === CUSTOMER_HOME || hasPermission(user, 'VIEW')),
     ...(canManageUsers(user) ? [USERS_PATH] : []),
     SETTINGS_PATH,
     SUBSCRIPTION_PATH,

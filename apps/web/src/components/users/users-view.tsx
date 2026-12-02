@@ -35,6 +35,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import {
   ApiError,
+  changeUserPermissions,
   changeUserRole,
   changeUserStatus,
   getUserEvents,
@@ -44,12 +45,21 @@ import {
 } from '@/lib/api/client';
 import {
   EVENT_LABELS,
+  FEATURE_PERMISSIONS,
+  INVITE_WITHOUT_PERMISSIONS,
+  PERMISSION_LABELS,
+  PERMISSIONS_VIEW_RULE,
   ROLE_LABELS,
   STATUS_LABELS,
   eventSummary,
   formatUserTime,
   inviteRequestFor,
   canChangeRow,
+  needsEmptyPermissionConfirm,
+  orderPermissions,
+  permissionsLabel,
+  samePermissions,
+  togglePermission,
   userAdminErrorMessage,
   type UserAdminAction,
 } from '@/lib/user-admin';
@@ -61,13 +71,21 @@ import {
   isUnassignedManager,
   type PlatformSubject,
 } from '@/lib/roles';
-import type { CurrentUserResponse, ErrorCode, UserEventItem, UserEventsResponse, UserListItem, UserRole } from '@/types/api';
+import type {
+  CurrentUserResponse,
+  ErrorCode,
+  FeaturePermission,
+  UserEventItem,
+  UserEventsResponse,
+  UserListItem,
+  UserRole,
+} from '@/types/api';
 
 const ROLES: readonly UserRole[] = ['ADMIN', 'OPERATOR', 'VIEWER'];
 
 type Panel =
   | { kind: 'invite' }
-  | { kind: 'resend' | 'role' | 'status' | 'revoke' | 'history'; user: UserListItem };
+  | { kind: 'resend' | 'role' | 'permissions' | 'status' | 'revoke' | 'history'; user: UserListItem };
 
 export function UsersView({
   users: allUsers,
@@ -189,7 +207,12 @@ export function UsersView({
                   {user.user_id === myId ? <span className="ml-1 text-xs text-muted-foreground">(나)</span> : null}
                 </TableCell>
                 {showTenantId ? <TableCell className="font-mono text-xs">{user.tenant_id ?? '-'}</TableCell> : null}
-                <TableCell>{ROLE_LABELS[user.role]}</TableCell>
+                <TableCell>
+                  {ROLE_LABELS[user.role]}
+                  {user.role === 'OPERATOR' ? (
+                    <span className="block text-xs text-muted-foreground">{permissionsLabel(user.permissions)}</span>
+                  ) : null}
+                </TableCell>
                 <TableCell>{STATUS_LABELS[user.status]}</TableCell>
                 <TableCell>
                   {user.last_login_at === null ? '로그인 기록 없음' : formatUserTime(user.last_login_at)}
@@ -215,6 +238,10 @@ export function UsersView({
                         >
                           권한 변경
                         </DropdownMenuItem>
+                        {/* 기능 권한은 OPERATOR만 받는다. 다른 역할은 서버가 409다. */}
+                        {user.role === 'OPERATOR' ? (
+                          <DropdownMenuItem onSelect={() => open({ kind: 'permissions', user })}>기능 권한</DropdownMenuItem>
+                        ) : null}
                         <DropdownMenuItem
                           disabled={!canChangeRow(user.user_id, myId)}
                           destructive={user.status === 'ACTIVE'}
@@ -257,6 +284,10 @@ export function UsersView({
 
       {panel?.kind === 'role' ? (
         <RoleDialog user={panel.user} onClose={close} onDone={finished} />
+      ) : null}
+
+      {panel?.kind === 'permissions' ? (
+        <PermissionsDialog user={panel.user} onClose={close} onDone={finished} />
       ) : null}
 
       {panel?.kind === 'status' ? (
@@ -312,6 +343,7 @@ export function ActionDialog({
   disabled = false,
   children,
   validate,
+  confirmStep,
   errorMessage,
   run,
   onClose,
@@ -328,6 +360,8 @@ export function ActionDialog({
   children?: ReactNode;
   /** 보내기 전 입력 검사. 문구를 돌려주면 요청하지 않고 그 문구를 보인다(결과 불명 문구와 섞이지 않게). */
   validate?: (form: FormData) => string | null;
+  /** 검사를 통과한 뒤 부른다. true면 보내지 않고 멈춘다(같은 창에서 확인을 한 번 더 받을 때). */
+  confirmStep?: () => boolean;
   /** 실패 문구를 바꿀 때만 준다(관리자 직원계정 화면). 없으면 사용자 관리 문구(lib/user-admin.ts)다. */
   errorMessage?: (code: ErrorCode | null) => string;
   run: (form: FormData) => Promise<unknown>;
@@ -347,6 +381,10 @@ export function ActionDialog({
     const invalid = validate?.(form) ?? null;
     if (invalid !== null) {
       setError(invalid);
+      return;
+    }
+    if (confirmStep?.()) {
+      setError(null);
       return;
     }
     inFlight.current = true;
@@ -436,6 +474,10 @@ function InviteDialog({
   onDone: (message: string) => void;
 }) {
   const [role, setRole] = useState<UserRole>('VIEWER');
+  const [permissions, setPermissions] = useState<FeaturePermission[]>([]);
+  // 권한 없는 OPERATOR 초대의 확인 단계. 역할 · 권한을 바꾸면 다시 묻는다.
+  const [emptyConfirmed, setEmptyConfirmed] = useState(false);
+  const askEmpty = needsEmptyPermissionConfirm(role, permissions);
   const [recover, setRecover] = useState(false);
   // 기존 계정 연결(복구)은 고객 범위가 있는 플랫폼 계정만 — 호환 역할(ADMIN)이 아니라 등급 · 배정으로 정한다.
   const canRecover = hasCustomerScope(inviter);
@@ -445,6 +487,7 @@ function InviteDialog({
       role,
       recoverExisting: recover,
       tenantId: String(form.get('tenant_id') ?? ''),
+      permissions,
     });
 
   return (
@@ -457,10 +500,15 @@ function InviteDialog({
           ? '같은 이메일의 기존 인증 계정을 이 앱 계정으로 연결합니다.'
           : '입력한 이메일로 임시 비밀번호가 담긴 초대 메일을 보냅니다.'
       }
-      confirmLabel={recover ? '기존 계정 연결' : '초대'}
+      confirmLabel={recover ? '기존 계정 연결' : askEmpty && emptyConfirmed ? '권한 없이 초대' : '초대'}
       validate={(form) => {
         const built = build(form);
         return built.ok ? null : built.error;
+      }}
+      confirmStep={() => {
+        if (!askEmpty || emptyConfirmed) return false;
+        setEmptyConfirmed(true);
+        return true;
       }}
       run={(form) => {
         // validate가 먼저 통과시킨 입력이다. 이메일은 다듬지 않고 입력 그대로 보낸다(서버가 형식을 판정한다).
@@ -507,8 +555,29 @@ function InviteDialog({
         <label htmlFor="invite-role" className={LABEL_CLASS}>
           권한
         </label>
-        <RoleSelect id="invite-role" value={role} onChange={setRole} />
+        <RoleSelect
+          id="invite-role"
+          value={role}
+          onChange={(next) => {
+            setRole(next);
+            setEmptyConfirmed(false);
+          }}
+        />
       </div>
+      {role === 'OPERATOR' ? (
+        <PermissionChecks
+          value={permissions}
+          onChange={(next) => {
+            setPermissions(next);
+            setEmptyConfirmed(false);
+          }}
+        />
+      ) : null}
+      {askEmpty && emptyConfirmed ? (
+        <p role="status" className="text-xs font-medium text-destructive">
+          {INVITE_WITHOUT_PERMISSIONS}
+        </p>
+      ) : null}
       {/* 기존 계정 연결(복구)은 고객 범위가 있는 플랫폼 계정만 고를 수 있다 — 그 밖의 계정에게는 보이지 않는다(서버도 403으로 막는다). */}
       {canRecover ? (
         <div className="flex flex-col gap-1.5 rounded-md border p-3">
@@ -565,6 +634,68 @@ function RoleDialog({
         </label>
         <RoleSelect id="role-select" value={role} onChange={setRole} />
       </div>
+    </ActionDialog>
+  );
+}
+
+/** 기능 권한 체크 목록. 실행 · 종료와 VIEW의 묶음은 `togglePermission`이 맞춘다. */
+function PermissionChecks({
+  value,
+  onChange,
+}: {
+  value: readonly FeaturePermission[];
+  onChange: (next: FeaturePermission[]) => void;
+}) {
+  return (
+    <fieldset className="flex flex-col gap-1.5">
+      <legend className={`${LABEL_CLASS} mb-1.5`}>기능 권한</legend>
+      <div className="flex flex-col rounded-md border">
+        {FEATURE_PERMISSIONS.map((feature) => (
+          <label
+            key={feature}
+            className="flex cursor-pointer items-center gap-2 border-b px-3 py-2 text-sm last:border-0 hover:bg-muted"
+          >
+            <input
+              type="checkbox"
+              checked={value.includes(feature)}
+              onChange={(event) => onChange(togglePermission(value, feature, event.target.checked))}
+            />
+            {PERMISSION_LABELS[feature]}
+          </label>
+        ))}
+      </div>
+      <p className="text-xs text-muted-foreground">{PERMISSIONS_VIEW_RULE}</p>
+    </fieldset>
+  );
+}
+
+/** OPERATOR 기능 권한 전체 교체(`PUT /users/{id}/permissions`). 바뀐 것이 없으면 저장을 막는다(서버는 409). */
+function PermissionsDialog({
+  user,
+  onClose,
+  onDone,
+}: {
+  user: UserListItem;
+  onClose: () => void;
+  onDone: (message: string) => void;
+}) {
+  const [permissions, setPermissions] = useState<FeaturePermission[]>(() => orderPermissions(user.permissions));
+
+  return (
+    <ActionDialog
+      action="permissions"
+      title="기능 권한"
+      description={user.email}
+      confirmLabel="저장"
+      disabled={samePermissions(permissions, user.permissions)}
+      run={() => changeUserPermissions(user.user_id, permissions)}
+      onClose={onClose}
+      onDone={() => onDone('기능 권한을 바꿨습니다.')}
+    >
+      <PermissionChecks value={permissions} onChange={setPermissions} />
+      {permissions.length === 0 && user.permissions.length > 0 ? (
+        <p className="text-xs text-destructive">모두 거두면 이 계정은 대시보드만 볼 수 있습니다.</p>
+      ) : null}
     </ActionDialog>
   );
 }

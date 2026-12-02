@@ -8,20 +8,28 @@ import {
   canViewPlatformStatus,
   ACTION_FORBIDDEN,
   EVIDENCE_EXPORT_BLOCKED,
+  EXECUTE_ACTION_BLOCKED,
+  RESOLVE_INCIDENT_BLOCKED,
   UNASSIGNED_ACTION_BLOCKED,
   VIEWER_ACTION_BLOCKED,
   canAccessTenant,
   canCreateTenant,
   canManageUsers,
   canManageUsersOf,
+  canCreateInquiry,
   canOperate,
   evidenceExportBlockedReason,
+  executeBlockedReason,
+  hasPermission,
+  joinBlockedReasons,
+  resolveBlockedReason,
   hasCustomerScope,
   isCentralAdmin,
   isPlatform,
   isUnassignedManager,
   operateBlockedReason,
   tenantSettingsAccess,
+  type PermissionSubject,
   type AccessSubject,
   type UserAdminSubject,
 } from './roles.ts';
@@ -211,4 +219,61 @@ test('근거 내려받기는 역할이 아니라 EXECUTE_ACTION 권한으로 판
   assert.equal(evidenceExportBlockedReason({ permissions: ['VIEW'] }), EVIDENCE_EXPORT_BLOCKED);
   assert.equal(evidenceExportBlockedReason({ permissions: [] }), EVIDENCE_EXPORT_BLOCKED);
   assert.notEqual(evidenceExportBlockedReason(null), null);
+});
+
+// ── 기능별 권한(#572 5번): 서버 관문 actions.py · incidents.py `require_permission`, support_access.py `require_inquiry_author` ──
+
+const ALL_FEATURES: PermissionSubject['permissions'] = ['VIEW', 'EXECUTE_ACTION', 'RESOLVE_INCIDENT', 'CREATE_INQUIRY'];
+const PLATFORM_FEATURES: PermissionSubject['permissions'] = ['VIEW', 'EXECUTE_ACTION', 'RESOLVE_INCIDENT'];
+const withPermissions = <T extends AccessSubject>(user: T, permissions: PermissionSubject['permissions']) => ({
+  ...user,
+  permissions,
+});
+
+test('hasPermission은 /me의 permissions만 본다. 계정을 모르면 없다', () => {
+  assert.equal(hasPermission({ permissions: ['VIEW'] }, 'VIEW'), true);
+  assert.equal(hasPermission({ permissions: ['VIEW'] }, 'EXECUTE_ACTION'), false);
+  assert.equal(hasPermission(null, 'VIEW'), false);
+  assert.equal(hasPermission(undefined, 'VIEW'), false);
+});
+
+test('조치 실행은 EXECUTE_ACTION, 종료는 RESOLVE_INCIDENT로 따로 막는다. OPERATOR는 받은 것만', () => {
+  const operator = (permissions: PermissionSubject['permissions']) => withPermissions(tenant('OPERATOR'), permissions);
+  assert.equal(executeBlockedReason(operator(['VIEW', 'EXECUTE_ACTION'])), null);
+  assert.equal(resolveBlockedReason(operator(['VIEW', 'EXECUTE_ACTION'])), RESOLVE_INCIDENT_BLOCKED);
+  assert.equal(executeBlockedReason(operator(['VIEW', 'RESOLVE_INCIDENT'])), EXECUTE_ACTION_BLOCKED);
+  assert.equal(resolveBlockedReason(operator(['VIEW', 'RESOLVE_INCIDENT'])), null);
+  assert.equal(executeBlockedReason(operator([])), EXECUTE_ACTION_BLOCKED);
+  assert.equal(executeBlockedReason(withPermissions(tenant('ADMIN'), ALL_FEATURES)), null);
+  assert.equal(resolveBlockedReason(withPermissions(tenant('ADMIN'), ALL_FEATURES)), null);
+});
+
+test('역할 판정이 먼저다: VIEWER · 배정 없음 · 계정 미확인은 기존 문구를 그대로 쓴다', () => {
+  assert.equal(executeBlockedReason(withPermissions(tenant('VIEWER'), [])), VIEWER_ACTION_BLOCKED);
+  assert.equal(resolveBlockedReason(withPermissions(tenant('VIEWER'), [])), VIEWER_ACTION_BLOCKED);
+  // 배정 없는 담당자도 서버 permissions는 플랫폼 셋이지만, 배정 없음으로 막는다.
+  assert.equal(executeBlockedReason(withPermissions(unassigned, PLATFORM_FEATURES)), UNASSIGNED_ACTION_BLOCKED);
+  assert.equal(executeBlockedReason(withPermissions(central, PLATFORM_FEATURES)), null);
+  assert.equal(resolveBlockedReason(withPermissions(manager(TENANT_A), PLATFORM_FEATURES)), null);
+  assert.equal(executeBlockedReason(null), operateBlockedReason(null));
+});
+
+test('막는 이유 여럿은 같은 문구를 한 번만 잇는다', () => {
+  assert.equal(joinBlockedReasons(null, null), null);
+  assert.equal(joinBlockedReasons(VIEWER_ACTION_BLOCKED, VIEWER_ACTION_BLOCKED), VIEWER_ACTION_BLOCKED);
+  assert.equal(joinBlockedReasons(null, RESOLVE_INCIDENT_BLOCKED), RESOLVE_INCIDENT_BLOCKED);
+  assert.equal(
+    joinBlockedReasons(EXECUTE_ACTION_BLOCKED, RESOLVE_INCIDENT_BLOCKED),
+    `${EXECUTE_ACTION_BLOCKED} ${RESOLVE_INCIDENT_BLOCKED}`,
+  );
+});
+
+test('문의하기는 CREATE_INQUIRY가 있는 고객사 계정만. 플랫폼 계정은 문의를 등록하지 않는다', () => {
+  assert.equal(canCreateInquiry(withPermissions(tenant('ADMIN'), ALL_FEATURES)), true);
+  assert.equal(canCreateInquiry(withPermissions(tenant('OPERATOR'), ['CREATE_INQUIRY'])), true);
+  assert.equal(canCreateInquiry(withPermissions(tenant('OPERATOR'), ['VIEW'])), false);
+  assert.equal(canCreateInquiry(withPermissions(tenant('VIEWER'), [])), false);
+  // 플랫폼 계정에 권한 값이 실려 와도 고객사 계정이 아니면 그리지 않는다.
+  assert.equal(canCreateInquiry(withPermissions(central, ALL_FEATURES)), false);
+  assert.equal(canCreateInquiry(null), false);
 });

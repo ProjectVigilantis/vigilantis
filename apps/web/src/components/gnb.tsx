@@ -40,9 +40,10 @@ import {
   confirmedAccount,
   homePathFor,
   navPathsFor,
+  type MenuSubject,
 } from '@/lib/home-path';
 import { PLATFORM_EVENTS_PATH } from '@/lib/platform-events';
-import { isPlatform, type AccessSubject } from '@/lib/roles';
+import { canCreateInquiry, isPlatform } from '@/lib/roles';
 import { INQUIRIES_PATH, SIGNUP_REQUESTS_PATH } from '@/lib/support';
 import { cn } from '@/lib/utils';
 
@@ -80,7 +81,7 @@ const NAV: Readonly<Record<string, { label: string; icon: LucideIcon }>> = {
 };
 
 /** 현재 계정(세션 Provider · #492). 확인 전 · 미로그인 · 조회 실패는 null이다(메뉴 · 업무 기능을 열지 않는다). */
-function useAccount(): AccessSubject | null {
+function useAccount(): MenuSubject | null {
   const { session } = useSession();
   return confirmedAccount(session);
 }
@@ -159,7 +160,8 @@ export function ShellNav() {
           );
         })}
         <div className="ml-auto flex shrink-0 gap-1 border-l border-white/10 pl-1 md:mt-auto md:ml-0 md:flex-col md:border-t md:border-l-0 md:pt-3 md:pl-0">
-          {account?.account_type === 'TENANT' ? <InquiryButton className={cn(NAV_ITEM, NAV_IDLE)} /> : null}
+          {/* 서버가 CREATE_INQUIRY 없는 고객사 계정의 문의 등록을 403으로 거절한다(#572 5번). */}
+          {canCreateInquiry(account) ? <InquiryButton className={cn(NAV_ITEM, NAV_IDLE)} /> : null}
           <SettingsMenu className={cn(NAV_ITEM, NAV_IDLE)} />
         </div>
       </div>

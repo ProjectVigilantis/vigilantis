@@ -12,7 +12,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState } 
 
 import { createActivityThrottle } from '@/lib/activity-throttle';
 import { getMe, recordActivity } from '@/lib/api/client';
-import { canOperate, evidenceExportBlockedReason, operateBlockedReason } from '@/lib/roles';
+import { evidenceExportBlockedReason, executeBlockedReason, resolveBlockedReason } from '@/lib/roles';
 import { singleFlight } from '@/lib/single-flight';
 import type { CurrentUserResponse } from '@/types/api';
 
@@ -43,12 +43,18 @@ export function useSession(): SessionContextValue {
 }
 
 /**
- * 조치 버튼(실행 · 복구 · 종료)을 막는 이유. 계정을 아직 모르면 막는다 — 서버 403이 실제 차단이다.
- * 플랫폼 계정은 호환 역할(ADMIN)이 아니라 등급 · 담당 배정으로 판정한다(lib/roles.ts `canOperate`).
+ * 조치 실행 · 복구 버튼을 막는 이유. 계정을 아직 모르면 막는다. 서버 403이 실제 차단이다.
+ * 역할 · 등급 · 담당 배정(lib/roles.ts `canOperate`) 위에 `EXECUTE_ACTION` 권한을 본다(#572 5번).
  */
-export function useOperateBlockedReason(): string | null {
+export function useExecuteBlockedReason(): string | null {
   const { session } = useSession();
-  return operateBlockedReason(session.kind === 'user' ? session.user : null);
+  return executeBlockedReason(session.kind === 'user' ? session.user : null);
+}
+
+/** 인시던트 종료 버튼을 막는 이유(`RESOLVE_INCIDENT` 기준, lib/roles.ts). 계정을 아직 모르면 막는다. */
+export function useResolveBlockedReason(): string | null {
+  const { session } = useSession();
+  return resolveBlockedReason(session.kind === 'user' ? session.user : null);
 }
 
 /** 근거 내려받기를 막는 이유(`EXECUTE_ACTION` 기준, lib/roles.ts). 계정을 아직 모르면 막는다. */
@@ -57,9 +63,9 @@ export function useEvidenceExportBlockedReason(): string | null {
   return evidenceExportBlockedReason(session.kind === 'user' ? session.user : null);
 }
 
-export function useCanOperate(): boolean {
-  const { session } = useSession();
-  return session.kind === 'user' && canOperate(session.user);
+/** 목록의 [조치 실행]을 그릴까(`EXECUTE_ACTION` 기준). */
+export function useCanExecuteAction(): boolean {
+  return useExecuteBlockedReason() === null;
 }
 
 const toState = (user: CurrentUserResponse | null): SessionState =>
