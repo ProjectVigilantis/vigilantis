@@ -28,6 +28,8 @@ import type {
   MetricsTimeseriesResponse,
   NotificationsResponse,
   PaginationParams,
+  PlatformEventsQuery,
+  PlatformEventsResponse,
   PlatformOverviewResponse,
   ResolutionJudgement,
   SignupRequestAccepted,
@@ -360,6 +362,19 @@ export function createReadApi(transport: ApiTransport) {
       return request<AuditEventsResponse>(`/audit-events${search === '' ? '' : `?${search}`}`, undefined, transport);
     },
 
+    /**
+     * 플랫폼 활동 로그(#589 C). 중앙 관리계정 · 관리자 직원계정만 부른다(그 밖은 403). 화면은 app/platform-events다.
+     * 최신순이고 `next_cursor`를 다른 질의와 함께 그대로 돌려주면 다음 쪽이다. 범위 밖 ID 필터는 404가 아니라 빈 목록이다.
+     */
+    getPlatformEvents(query: PlatformEventsQuery = {}): Promise<PlatformEventsResponse> {
+      const params = new URLSearchParams();
+      for (const [key, value] of Object.entries(query)) {
+        if (value !== undefined) params.set(key, String(value));
+      }
+      const search = params.toString();
+      return request<PlatformEventsResponse>(`/platform-events${search === '' ? '' : `?${search}`}`, undefined, transport);
+    },
+
     /** 플랫폼(관리자) 직원 목록: 중앙 관리계정만(#492 PR 5). 계정 관리 화면이 중앙 관리계정에게 그린다(app/users/page.tsx). */
     getStaff(): Promise<StaffResponse> {
       return request<StaffResponse>('/staff', undefined, transport);
@@ -388,6 +403,7 @@ export function createReadApi(transport: ApiTransport) {
 export const {
   getAssets, getMetricsTimeseries, getIncidents, getIncident, getTenants, getTenant, getTenantSettings,
   searchTenants, listGroups, getSignupRequests, getInquiries, getThreatEvents, getAuditEvents, getMySubscription,
+  getPlatformEvents,
 } = createReadApi(BROWSER);
 
 /**

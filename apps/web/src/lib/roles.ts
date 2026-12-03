@@ -170,6 +170,15 @@ export function canViewPlatformStatus(user: AccessSubject | null | undefined): b
   return user?.account_type === 'PLATFORM' && isCentralAdmin(user);
 }
 
+/**
+ * 플랫폼 활동 로그(app/platform-events)를 볼 계정: 중앙 관리계정과 관리자 직원계정. 서버 `GET /platform-events`가
+ * require_tenant_management(등급만 본다)라 담당 고객사가 없는 관리자 직원계정도 연다(본인 행만 온다).
+ * 고객사 계정은 403이고, 그 403도 활동 로그에 한 행으로 남으므로 화면이 부르지 않는다.
+ */
+export function canViewPlatformEvents(user: PlatformSubject | null | undefined): boolean {
+  return isCentralAdmin(user) || isTenantManager(user);
+}
+
 /** 근거 내려받기 비활성 문구. */
 export const EVIDENCE_EXPORT_BLOCKED = '조치 실행 권한이 있는 계정만 근거를 내려받을 수 있습니다.';
 

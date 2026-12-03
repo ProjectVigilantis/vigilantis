@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
 import {
+  canViewPlatformEvents,
   canViewPlatformStatus,
   ACTION_FORBIDDEN,
   EVIDENCE_EXPORT_BLOCKED,
@@ -200,6 +201,17 @@ test('플랫폼 상태: 중앙 관리계정만 본다(서버 require_central_adm
   assert.equal(canViewPlatformStatus(tenant('ADMIN')), false);
   assert.equal(canViewPlatformStatus(tenant('OPERATOR')), false);
   assert.equal(canViewPlatformStatus(null), false);
+});
+
+test('활동 로그: 중앙 관리계정 · 관리자 직원계정(배정 없어도)만 본다(서버 require_tenant_management와 같다)', () => {
+  assert.equal(canViewPlatformEvents(central), true);
+  assert.equal(canViewPlatformEvents(manager(TENANT_A)), true);
+  // 서버가 등급만 보고 본인 행을 준다
+  assert.equal(canViewPlatformEvents(unassigned), true);
+  // 등급 없는 플랫폼 계정 · 고객사 계정은 403이고 그 403도 활동 로그에 남으므로 부르지 않는다
+  assert.equal(canViewPlatformEvents({ ...central, platform_role: null }), false);
+  assert.equal(canViewPlatformEvents(tenant('ADMIN')), false);
+  assert.equal(canViewPlatformEvents(null), false);
 });
 
 test('근거 내려받기는 역할이 아니라 EXECUTE_ACTION 권한으로 판정한다 — 권한 없는 OPERATOR도 막는다(#488)', () => {
