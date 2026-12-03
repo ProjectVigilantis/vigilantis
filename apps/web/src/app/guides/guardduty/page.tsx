@@ -4,7 +4,11 @@
 // 고객사마다 다른 값(어느 리전 · 어떤 사유)은 여기 없다 — 그건 관리자가 복사해 보내는 안내문에 실린다
 // (lib/guardduty.ts `guardDutyMessage`). 사실은 코드에서 확인한 것만 적는다: 플랫폼이 하는 일은
 // apps/core-api/services/guardduty.py(없으면 만든다 · 부가 보호 기능은 끈 채 · 정지된 탐지기는 다시 켜지 않는다 ·
-// 끄는 호출 없음), 사유별 안내는 lib/guardduty.ts다. 그 동작이 바뀌면 이 문서도 함께 고친다.
+// 끄는 호출 없음), 사유별 안내는 lib/guardduty.ts다. §5의 조치 범위는 조치 대상이 packages/schemas/runbooks.py,
+// 보호 플랜을 가리지 않고 탐지 결과를 읽는 것이 apps/core-api/services/guardduty.py `read_findings`, EC2 인스턴스가
+// 아닌 대상에 조치 제안이 없는 것이 apps/core-api/workflows.py `_protected_isolation_offer`다. 기본 위협 탐지가
+// 분석하는 로그와 보호 플랜마다의 대상은 §5 끝에 연결한 AWS 사용 설명서를 따른다. 그 동작이 바뀌면 이 문서도 함께
+// 고친다.
 //
 // **명령줄 예시는 두지 않는다.** `aws guardduty create-detector --enable`은 기능 목록을 주지 않으면 부가 보호 기능이
 // 켜진 채 만들어진다(CreateDetector API — 플랫폼이 만들 때 기능을 모두 끈 채 넘기는 이유와 같다). 문서가 말하는
@@ -184,9 +188,21 @@ const SECTIONS: LegalSection[] = [
   },
   {
     id: 'fee',
-    title: '5. 요금',
+    title: '5. 보호 플랜과 요금',
     body: (
       <>
+        <p>
+          GuardDuty를 켜면 기본 위협 탐지가 함께 시작됩니다. 기본 위협 탐지는 CloudTrail 관리 이벤트, EC2
+          인스턴스의 VPC 흐름 로그, DNS 로그를 분석합니다. {SERVICE_NAME}의 조치 대상은 EC2 인스턴스 · 네트워크 ACL ·
+          보안 그룹 · EBS 볼륨입니다. EC2 인스턴스의 네트워크 활동에서 드러나는 위협은 기본 위협 탐지가 VPC 흐름 로그와
+          DNS 로그로 찾아냅니다. 따라서 {SERVICE_NAME} 관제에는 기본 위협 탐지로 충분합니다.
+        </p>
+        <p>
+          보호 플랜을 켜면 {SERVICE_NAME}는 그 플랜의 탐지 결과도 함께 읽습니다. S3 버킷 · EKS 클러스터 · RDS
+          데이터베이스 · Lambda 함수의 탐지 결과에는 고객사가 직접 조치합니다. 보호 플랜마다의 분석 대상은 이 절 끝의
+          AWS 공식 문서에 있습니다.
+        </p>
+
         <p>{GUARDDUTY_FEE_NOTICE}</p>
         <p>{GUARDDUTY_SELF_ENABLE_NOTICE}</p>
         <p>
@@ -209,8 +225,8 @@ const SECTIONS: LegalSection[] = [
             {
               actor: 'customer',
               where: '「Configure all enablements」',
-              title: '필요 없는 플랜을 끕니다.',
-              body: `${SERVICE_NAME} 관제에는 기본 위협 탐지면 됩니다. 필요한 플랜은 켜 두어도 됩니다.`,
+              title: '직접 조치할 대상의 플랜만 켜 두고 나머지는 끕니다.',
+              body: '플랜마다 그 플랜의 탐지 결과에 고객사가 직접 조치할지 정합니다.',
               signal: '「Save all」과 「Confirm and save」를 누른 뒤, 끈 플랜이 꺼짐으로 보입니다.',
             },
             {
@@ -225,6 +241,14 @@ const SECTIONS: LegalSection[] = [
 
         <GuideSources
           links={[
+            {
+              label: 'GuardDuty 개요: 기본 위협 탐지와 보호 플랜 목록',
+              href: 'https://docs.aws.amazon.com/guardduty/latest/ug/what-is-guardduty.html',
+            },
+            {
+              label: 'GuardDuty EC2 탐지 유형',
+              href: 'https://docs.aws.amazon.com/guardduty/latest/ug/guardduty_finding-types-ec2.html',
+            },
             {
               label: 'GuardDuty 요금과 30일 무료 체험',
               href: 'https://docs.aws.amazon.com/guardduty/latest/ug/guardduty-pricing.html',
