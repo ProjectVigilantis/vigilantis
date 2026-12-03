@@ -5,6 +5,10 @@
 // 이용약관 제6조 · 제7조의2, GuardDuty는 lib/guardduty.ts와 GuardDuty 켜기 안내(app/guides/guardduty)다.
 // 3절의 빠른 생성 링크(리전 · 스택 이름 · 파라미터)는 apps/core-api/tenant_admin.py `onboarding_url`, 연결 확인의
 // 단계와 결과 이름은 apps/core-api/tenant_verification.py와 lib/tenants.ts `VERIFICATION_LABELS`다.
+// 2절의 격리용 보안 그룹은 태그가 packages/schemas/asset_roles.py, 고르는 조건(같은 계정 · 리전 · VPC에 하나)이
+// apps/core-api/workflows.py `resolve_isolation_parameters`, 보안 그룹 교체가
+// apps/core-api/services/aws/executor.py `execute_ec2_isolate`, 새 보안 그룹의 기본 아웃바운드 규칙이
+// scripts/provision_smoke_aws.py `_DEFAULT_EGRESS`다.
 // 그 동작이 바뀌면 이 문서도 함께 고친다.
 
 import type { Metadata } from 'next';
@@ -83,13 +87,34 @@ const SECTIONS: LegalSection[] = [
     id: 'prepare',
     title: '2. 준비할 것',
     body: (
-      <LegalList
-        items={[
-          '관제를 맡길 AWS 계정과, 그 계정에서 CloudFormation 스택과 IAM 역할을 만들 수 있는 고객사 AWS 담당자',
-          `${ADMIN}으로 쓸 업무 이메일. 도입 신청서에 적은 이 주소로 초대 메일이 갑니다.`,
-          `로그인할 때 쓸 인증 앱. ${ADMIN}을 포함한 모든 계정이 2단계 인증을 거칩니다.`,
-        ]}
-      />
+      <>
+        <LegalList
+          items={[
+            '관제를 맡길 AWS 계정과, 그 계정에서 CloudFormation 스택과 IAM 역할을 만들 수 있는 고객사 AWS 담당자',
+            `${ADMIN}으로 쓸 업무 이메일. 도입 신청서에 적은 이 주소로 초대 메일이 갑니다.`,
+            `로그인할 때 쓸 인증 앱. ${ADMIN}을 포함한 모든 계정이 2단계 인증을 거칩니다.`,
+            '관제받는 EC2 인스턴스가 있는 VPC마다 격리용 보안 그룹 하나. 고객사 AWS 담당자가 만듭니다.',
+          ]}
+        />
+
+        <GuideHeading>격리용 보안 그룹</GuideHeading>
+        <p>
+          격리는 위협이 탐지된 인스턴스의 통신을 막는 조치입니다. {SERVICE_NAME}는 그 인스턴스의 네트워크 인터페이스에
+          붙은 보안 그룹을 모두 격리용 보안 그룹 하나로 바꾸므로, 격리된 인스턴스에는 이 보안 그룹의 규칙만 적용됩니다.
+          격리용 보안 그룹은 아래와 같이 준비합니다.
+        </p>
+        <LegalList
+          items={[
+            <>
+              태그 키 <code className="font-mono text-[13px]">vigilantis:role</code>, 값{' '}
+              <code className="font-mono text-[13px]">isolation</code>을 붙입니다. {SERVICE_NAME}는 이 태그로 격리용 보안
+              그룹을 고릅니다.
+            </>,
+            'AWS는 새 보안 그룹에 모든 아웃바운드 트래픽을 허용하는 규칙을 자동으로 넣습니다. 아웃바운드 규칙을 모두 지웁니다. 그래야 격리된 인스턴스의 아웃바운드 트래픽이 막힙니다.',
+            '인바운드 규칙은 비워 둡니다.',
+          ]}
+        />
+      </>
     ),
   },
   {
